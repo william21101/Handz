@@ -24,8 +24,6 @@ import {
 import { SuitIcon } from '../cards/SuitIcon';
 import {
   SEAT_FULL_NAMES,
-  getPartnership,
-  getTrickTarget,
   type TableUiPreferences,
 } from './tableUtils';
 
@@ -103,21 +101,7 @@ export function TopBarHud({
     };
   }, [settingsOpen]);
 
-  const viewerSide = view.viewerSeat ? getPartnership(view.viewerSeat) : 'NS';
-  const ourTricks = viewerSide === 'NS' ? view.nsTricks : view.ewTricks;
-  const theirTricks = viewerSide === 'NS' ? view.ewTricks : view.nsTricks;
-
   const contract = view.contract;
-  const declarerSide = contract ? getPartnership(contract.declarer) : null;
-  const targetTricks = contract ? getTrickTarget(contract) : null;
-  const defenseTarget = targetTricks ? 14 - targetTricks : null;
-  const weAreDeclaring = declarerSide === viewerSide;
-  const ourGoal =
-    targetTricks !== null && defenseTarget !== null
-      ? weAreDeclaring
-        ? targetTricks
-        : defenseTarget
-      : null;
 
   const levelConfig = getLevelConfig(view.level);
   const showVulBadge = view.mode === 'bidding' && levelConfig.hasVulnerability;
@@ -130,7 +114,6 @@ export function TopBarHud({
   const hasSessionScore = Boolean(sessionScore && sessionScore.handsPlayed > 0);
   const showHistoryFallback =
     !hasSessionScore && handHistoryCount > 0 && Boolean(onOpenHandHistory);
-  const hasTrickCounter = Boolean(contract && ourGoal !== null);
 
   return (
     <header className="relative z-30 w-full shrink-0 border-b border-[var(--hz-border)] bg-[var(--hz-bg)]">
@@ -211,44 +194,26 @@ export function TopBarHud({
         {headerExtra && (
           <div
             data-testid="header-extra-slot"
-            className={`col-start-1 row-start-2 flex min-w-0 items-center gap-1.5 md:order-2 md:mr-auto [&_select]:max-w-full [&_select]:truncate md:[&_select]:max-w-[180px] lg:[&_select]:max-w-none ${
-              !hasTrickCounter ? 'col-span-2' : ''
-            }`}
+            className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-1.5 md:order-2 md:mr-auto [&_select]:max-w-full [&_select]:truncate md:[&_select]:max-w-[180px] lg:[&_select]:max-w-none"
           >
             {headerExtra}
           </div>
         )}
 
-        {/* Center: Clean Tabular Trick Count */}
-        {hasTrickCounter && ourGoal !== null && (
-          <div
-            data-testid="contract-progress-meter"
-            className={`${
-              headerExtra
-                ? 'col-start-2 row-start-2 justify-self-end'
-                : 'col-span-2 row-start-2 justify-self-center'
-            } flex shrink-0 items-center gap-1.5 text-xs font-medium tabular-nums sm:gap-2 sm:text-sm md:order-3 md:mx-auto md:text-base`}
-            aria-label={`Tricks: Us ${ourTricks} of ${ourGoal} needed, Them ${theirTricks}`}
-          >
-            <span className="text-[var(--hz-text-secondary)]">
-              Us{' '}
-              <strong
-                className={
-                  ourTricks >= ourGoal
-                    ? 'text-[var(--hz-highlight)]'
-                    : 'text-[var(--hz-text)]'
-                }
-              >
-                {ourTricks}
-              </strong>
-              <span className="text-[var(--hz-text-muted)]">/{ourGoal}</span>
-            </span>
-            <span className="text-[var(--hz-text-muted)]">·</span>
-            <span className="text-[var(--hz-text-secondary)]">
-              Them <strong className="text-[var(--hz-text)]">{theirTricks}</strong>
-            </span>
-          </div>
-        )}
+        {/* Center Brand Wordmark (desktop/tablet) */}
+        <div
+          aria-hidden="true"
+          data-testid="topbar-brand"
+          className="hidden select-none items-center gap-1.5 font-editorial text-xl font-bold text-[var(--hz-text)] md:order-3 md:mx-auto md:inline-flex"
+        >
+          <SuitIcon
+            suit="S"
+            fourColorDeck={prefs.fourColorDeck}
+            surface="ui"
+            size={16}
+          />
+          <span>Handz</span>
+        </div>
 
         {/* Right: Session Score Pill & Minimal Ghost Icon Actions */}
         <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-0.5 justify-self-end sm:gap-1 md:order-4 md:ml-auto">

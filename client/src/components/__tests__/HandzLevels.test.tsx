@@ -581,9 +581,42 @@ describe('PlayedCardsRow (duplicate-style quitted cards)', () => {
     expect(screen.queryByTestId('peek-last-trick-btn')).toBeNull();
   });
 
-  it('GameTable keeps the paused trick in the arena, then quits it, and peeks via the latest card', async () => {
+  it('does not remount or flash previous cards when a new trick turns over', () => {
     const t0 = trick(0, 'S', { suit: 'C', rank: 11 });
     const t1 = trick(1, 'W', { suit: 'H', rank: 6 });
+    const { rerender } = render(
+      <PlayedCardsRow
+        tricks={[t0]}
+        viewerSeat="S"
+        fourColorDeck={false}
+        animationSpeed="normal"
+        onPeekLastTrick={() => {}}
+      />,
+    );
+
+    const firstCardBody = screen.getByTestId('played-card-0').firstElementChild;
+    expect(firstCardBody).toBeTruthy();
+
+    rerender(
+      <PlayedCardsRow
+        tricks={[t0, t1]}
+        viewerSeat="S"
+        fourColorDeck={false}
+        animationSpeed="normal"
+        onPeekLastTrick={() => {}}
+      />,
+    );
+
+    // Same DOM node stays mounted (no remount -> no flip-animation replay) and no face markup remains
+    const firstCardAfter = screen.getByTestId('played-card-0');
+    expect(firstCardAfter.firstElementChild).toBe(firstCardBody);
+    expect(firstCardAfter.textContent).toBe('');
+  });
+
+  it('GameTable shows last trick as a small inline indicator without replacing current PlayArena cards', async () => {
+    const t0 = trick(0, 'S', { suit: 'C', rank: 11 });
+    const t1 = trick(1, 'W', { suit: 'H', rank: 6 });
+    const liveLead = { seat: 'W' as Seat, card: { suit: 'S' as const, rank: 10 as const } };
     const { rerender } = render(
       <GameTable
         view={makeBaseView({ completedTricks: [t0, t1], completedTricksCount: 2, lastTrick: t1 })}
@@ -600,7 +633,12 @@ describe('PlayedCardsRow (duplicate-style quitted cards)', () => {
 
     rerender(
       <GameTable
-        view={makeBaseView({ completedTricks: [t0, t1], completedTricksCount: 2, lastTrick: t1 })}
+        view={makeBaseView({
+          completedTricks: [t0, t1],
+          completedTricksCount: 2,
+          lastTrick: t1,
+          currentTrick: [liveLead],
+        })}
         seats={SEATS_FIXTURE}
         prefs={DEFAULT_UI_PREFERENCES}
         onChangePrefs={() => {}}
@@ -609,14 +647,49 @@ describe('PlayedCardsRow (duplicate-style quitted cards)', () => {
     );
     expect(screen.getByTestId('played-card-1').getAttribute('data-orientation')).toBe('horizontal');
 
-    // The top-bar Last Trick button is gone; peeking happens on the latest quitted card
+    // The top-bar Last Trick button is gone; clicking the latest card shows a compact inline indicator
     expect(screen.queryByRole('button', { name: 'Last trick' })).toBeNull();
-    fireEvent.click(screen.getByTestId('peek-last-trick-btn'));
-    const popover = screen.getByTestId('last-trick-popover');
-    expect(popover.getAttribute('aria-label')).toBe('Last trick (Trick 2)');
-    fireEvent.keyDown(document, { key: 'Escape' });
+    const peekBtn = screen.getByTestId('peek-last-trick-btn');
+    fireEvent.click(peekBtn);
+    expect(screen.queryByTestId('last-trick-popover')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const indicator = screen.getByTestId('last-trick-indicator');
+    expect(indicator.getAttribute('data-layout')).toBe('mini-compass');
+    expect(indicator.textContent).toContain('Last #2');
+    // Spatial compass slots match viewerSeat="S": N on top, W on left, E on right, S on bottom
+    expect(indicator.querySelector('[data-mini-slot="top"]')?.getAttribute('data-seat')).toBe('N');
+    expect(indicator.querySelector('[data-mini-slot="left"]')?.getAttribute('data-seat')).toBe('W');
+    expect(indicator.querySelector('[data-mini-slot="right"]')?.getAttribute('data-seat')).toBe('E');
+    expect(indicator.querySelector('[data-mini-slot="bottom"]')?.getAttribute('data-seat')).toBe('S');
+    expect(indicator.querySelector('[data-mini-slot="left"]')?.getAttribute('data-winner')).toBe('true');
+    expect(peekBtn.getAttribute('aria-pressed')).toBe('true');
+    // Anchored directly above the clicked card inside played-cards-row with downward caret
+    expect(screen.getByTestId('played-cards-row').contains(indicator)).toBe(true);
+    expect(screen.getByTestId('last-trick-caret')).toBeTruthy();
+
+    // Us/Them trick counter sits alongside the bottom viewer badge & played-cards row (not in the top header)
+    const meter = screen.getByTestId('contract-progress-meter');
+    expect(meter.closest('header')).toBeNull();
+    expect(meter.parentElement?.contains(screen.getByTestId('played-cards-row'))).toBe(true);
+
+    // Current live card in PlayArena stays visible and untouched, and the middle arena does not scroll
+    const arena = screen.getByTestId('play-arena');
+    expect(arena.querySelector('[data-card="S-10"]')).toBeTruthy();
+    expect(arena.parentElement?.className ?? '').not.toContain('overflow-y-auto');
+
+    // Clicking the dismiss button closes the indicator
+    fireEvent.click(screen.getByTestId('dismiss-last-trick-btn'));
     await waitFor(() => {
-      expect(screen.queryByTestId('last-trick-popover')).toBeNull();
+      expect(screen.queryByTestId('last-trick-indicator')).toBeNull();
+    });
+
+    // Clicking the latest card again shows it, and Escape dismisses
+    fireEvent.click(peekBtn);
+    expect(screen.getByTestId('last-trick-indicator')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('last-trick-indicator')).toBeNull();
     });
   });
 
@@ -683,8 +756,6 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     const onSkipTrickPause = vi.fn();
     const onMakeBid = vi.fn();
     const onClaimTricks = vi.fn();
-    const onUndoTrick = vi.fn();
-    const onRequestHint = vi.fn();
 
     const historyEntry: HandHistoryEntry = {
       id: 'deal-1',
@@ -725,32 +796,28 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
         onSkipTrickPause={onSkipTrickPause}
         isTrickPaused={true}
         onClaimTricks={onClaimTricks}
-        onUndoTrick={onUndoTrick}
-        canUndoTrick={true}
-        onRequestHint={onRequestHint}
         sessionScore={{ ns: 110, ew: 0, handsPlayed: 1 }}
         handHistory={[historyEntry]}
       />,
     );
 
-    // Action pills work (Claim Remaining, Undo Trick, Hint)
+    // Claim Remaining works; Undo Trick and Coach/Hint buttons are removed
     fireEvent.click(screen.getByTestId('claim-tricks-btn'));
     expect(onClaimTricks).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId('undo-trick-btn'));
-    expect(onUndoTrick).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId('hint-btn'));
-    expect(onRequestHint).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('undo-trick-btn')).toBeNull();
+    expect(screen.queryByTestId('hint-btn')).toBeNull();
 
     // Space skips trick pause
     fireEvent.keyDown(window, { key: ' ' });
     expect(onSkipTrickPause).toHaveBeenCalledTimes(1);
 
-    // L opens Last Trick and L again closes it
+    // L toggles compact inline Last Trick indicator without opening a modal
     fireEvent.keyDown(window, { key: 'l' });
-    expect(screen.getByTestId('last-trick-popover')).toBeTruthy();
+    expect(screen.getByTestId('last-trick-indicator')).toBeTruthy();
+    expect(screen.queryByTestId('last-trick-popover')).toBeNull();
     fireEvent.keyDown(window, { key: 'l' });
     await waitFor(() => {
-      expect(screen.queryByTestId('last-trick-popover')).toBeNull();
+      expect(screen.queryByTestId('last-trick-indicator')).toBeNull();
     });
 
     // A opens Auction History and A again closes it
@@ -821,17 +888,18 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
 
     cleanup();
 
-    // DummyPanel tap-to-confirm
+    // DummyPanel vertical suit columns + tap-to-confirm
     const onDummyPlay = vi.fn();
     const dummyCards: Card[] = [
       { suit: 'S', rank: 14 },
+      { suit: 'S', rank: 13 },
       { suit: 'H', rank: 12 },
     ];
     render(
       <DummyPanel
         seat="N"
         seatInfo={SEATS_FIXTURE.N}
-        cardCount={2}
+        cardCount={3}
         dummyHand={dummyCards}
         dummyRevealed
         isDummySeat
@@ -846,7 +914,12 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
         onPlayCard={onDummyPlay}
       />,
     );
+    expect(screen.getByTestId('dummy-panel').querySelector('[data-dummy-layout="vertical-columns"]')).toBeTruthy();
+    expect(screen.getByTestId('dummy-suit-col-S').className).toContain('flex-col');
+    expect(screen.getByTestId('dummy-suit-col-H').className).toContain('flex-col');
     const dummyAce = screen.getByRole('button', { name: 'Ace of Spades (playable)' });
+    // Interactive dummy buttons must anchor their top index to the top edge (not vertically centered)
+    expect(dummyAce.className).toContain('justify-start');
     fireEvent.click(dummyAce);
     expect(onDummyPlay).not.toHaveBeenCalled();
     expect(screen.getByTestId('dummy-tap-to-confirm-cue')).toBeTruthy();

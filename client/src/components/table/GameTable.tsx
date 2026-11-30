@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCircle2, Lightbulb, Undo2 } from 'lucide-react';
+import { AnimatePresence } from 'framer-motion';
+import { CheckCircle2 } from 'lucide-react';
 import {
   BID_STRAIN_ORDER,
   RANK_LABELS,
@@ -33,7 +34,7 @@ import { DummyPanel } from './DummyPanel';
 import { FactSheetPill } from './FactSheetPill';
 import { HandFan } from './HandFan';
 import { HandHistoryDrawer } from './HandHistoryDrawer';
-import { LastTrickPopover } from './LastTrickPopover';
+import { LastTrickMiniPopup } from './LastTrickMiniPopup';
 import { PlayArena } from './PlayArena';
 import { PlayedCardsRow } from './PlayedCardsRow';
 import { ScoringSheet } from './ScoringSheet';
@@ -46,7 +47,9 @@ import { TurnBanner } from './TurnBanner';
 import {
   getDummySeat,
   getIllegalCardReason,
+  getPartnership,
   getRelativeSeatMap,
+  getTrickTarget,
   groupCardsBySuit,
   type HandHistoryEntry,
   type TableUiPreferences,
@@ -65,11 +68,8 @@ export interface GameTableProps {
   onExit?: () => void;
   onSkipTrickPause?: () => void;
   isTrickPaused?: boolean;
-  /** Optional claim, undo, hint, replay-from-trick, session score & share link hooks */
+  /** Optional claim, replay-from-trick, session score & share link hooks */
   onClaimTricks?: () => void;
-  onUndoTrick?: () => void;
-  canUndoTrick?: boolean;
-  onRequestHint?: () => void;
   onReplayFromTrick?: (trickIndex: number) => void;
   sessionScore?: SessionScore | null;
   handHistory?: HandHistoryEntry[];
@@ -152,9 +152,6 @@ export function GameTable({
   onSkipTrickPause,
   isTrickPaused = false,
   onClaimTricks,
-  onUndoTrick,
-  canUndoTrick = false,
-  onRequestHint,
   onReplayFromTrick,
   sessionScore = null,
   handHistory = [],
@@ -173,7 +170,7 @@ export function GameTable({
   externalToast = null,
   customBannerText,
 }: GameTableProps) {
-  const [lastTrickOpen, setLastTrickOpen] = useState(false);
+  const [peekingLastTrick, setPeekingLastTrick] = useState(false);
   const [auctionOpen, setAuctionOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -224,6 +221,12 @@ export function GameTable({
 
   // Subtle synthesized Web Audio feedback on game state transitions
   const dealKey = `${view.dealNumber}:${view.seed}`;
+
+  // Dismiss inline last-trick indicator when the next trick completes, phase changes, or deal changes
+  // (keeps it visible while a live trick is in progress so you can compare both side by side)
+  useEffect(() => {
+    setPeekingLastTrick(false);
+  }, [dealKey, view.phase, view.completedTricksCount, isTrickPaused]);
   const prevSoundRef = useRef<{
     dealKey: string;
     auctionLen: number;
@@ -278,6 +281,20 @@ export function GameTable({
     }
   }, [dealKey, view.canAct, showChat, prefs.soundEnabled]);
 
+  // Duplicate-style quitted cards: every completed trick, except one still on display in the arena
+  const allCompletedTricks =
+    view.completedTricks && view.completedTricks.length > 0
+      ? view.completedTricks
+      : view.lastTrick && view.completedTricksCount === 1
+        ? [view.lastTrick]
+        : [];
+  const quittedTricks =
+    isTrickPaused && allCompletedTricks.length > 0
+      ? allCompletedTricks.slice(0, -1)
+      : allCompletedTricks;
+  const peekTrick = quittedTricks[quittedTricks.length - 1] ?? view.lastTrick ?? null;
+  const canPeekLastTrick = view.phase === 'playing' && peekTrick !== null;
+
   // Tabletop keyboard shortcuts (suppressed inside form fields and open modals)
   useEffect(() => {
     const strainKeyMap: Record<string, Strain> = {
@@ -307,37 +324,50 @@ export function GameTable({
       );
       const otherModalOpen = historyOpen || chatOpen || dealInspectorOpen;
 
-      const isQuestionMark = e.key === '?' || (e.shiftKey && e.key === '/');
-      if (isQuestionMark && !otherModalOpen && !lastTrickOpen && !auctionOpen) {
+      if (
+        e.key === 'Escape' &&
+        peekingLastTrick &&
+        !otherModalOpen &&
+        !auctionOpen &&
+        !shortcutsOpen
+      ) {
         e.preventDefault();
+        setPeekingLastTrick(false);
+        return;
+      }
+
+      const isQuestionMark = e.key === '?' || (e.shiftKey && e.key === '/');
+      if (isQuestionMark && !otherModalOpen && !auctionOpen) {
+        e.preventDefault();
+        setPeekingLastTrick(false);
         setShortcutsOpen((prev) => !prev);
         return;
       }
 
       if (key === 'l' && !otherModalOpen && !auctionOpen && !shortcutsOpen) {
-        if (lastTrickOpen) {
+        if (peekingLastTrick) {
           e.preventDefault();
-          setLastTrickOpen(false);
-        } else if (view.lastTrick) {
+          setPeekingLastTrick(false);
+        } else if (canPeekLastTrick) {
           e.preventDefault();
-          setLastTrickOpen(true);
+          setPeekingLastTrick(true);
         }
         return;
       }
 
-      if (key === 'a' && !otherModalOpen && !lastTrickOpen && !shortcutsOpen) {
+      if (key === 'a' && !otherModalOpen && !shortcutsOpen) {
         if (auctionOpen) {
           e.preventDefault();
           setAuctionOpen(false);
         } else if (view.auction.length > 0 && view.phase !== 'bidding') {
           e.preventDefault();
+          setPeekingLastTrick(false);
           setAuctionOpen(true);
         }
         return;
       }
 
       if (
-        lastTrickOpen ||
         auctionOpen ||
         shortcutsOpen ||
         historyOpen ||
@@ -452,7 +482,8 @@ export function GameTable({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    lastTrickOpen,
+    peekingLastTrick,
+    canPeekLastTrick,
     auctionOpen,
     shortcutsOpen,
     historyOpen,
@@ -461,7 +492,6 @@ export function GameTable({
     onSkipTrickPause,
     canControlDeal,
     onNextHand,
-    view.lastTrick,
     view.auction.length,
     view.phase,
     view.canAct,
@@ -527,27 +557,32 @@ export function GameTable({
     showToast(reason, 'warning');
   };
 
-  // Duplicate-style quitted cards: every completed trick, except one still on display in the arena
-  const allCompletedTricks =
-    view.completedTricks && view.completedTricks.length > 0
-      ? view.completedTricks
-      : view.lastTrick && view.completedTricksCount === 1
-        ? [view.lastTrick]
-        : [];
-  const quittedTricks =
-    isTrickPaused && allCompletedTricks.length > 0
-      ? allCompletedTricks.slice(0, -1)
-      : allCompletedTricks;
-  const peekTrick = quittedTricks[quittedTricks.length - 1] ?? view.lastTrick ?? null;
   const showPlayedCardsRow =
     view.viewerSeat !== null && (view.phase === 'playing' || view.phase === 'scored');
+
+  const handlePlayCardFromTable = (card: Card) => {
+    if (peekingLastTrick) setPeekingLastTrick(false);
+    onPlayCard?.(card);
+  };
 
   const canClaimRemaining = Boolean(
     view.canClaimRemaining && onClaimTricks && isPlayingPhase,
   );
-  const showUndoTrick = Boolean(canUndoTrick && onUndoTrick && isPlayingPhase);
-  const showHint = Boolean(onRequestHint && view.phase !== 'scored');
-  const hasActionPills = canClaimRemaining || showUndoTrick || showHint;
+
+  // Trick counter values shown alongside the bottom viewer badge & played-cards row
+  const viewerSide = view.viewerSeat ? getPartnership(view.viewerSeat) : 'NS';
+  const ourTricks = viewerSide === 'NS' ? view.nsTricks : view.ewTricks;
+  const theirTricks = viewerSide === 'NS' ? view.ewTricks : view.nsTricks;
+  const declarerSide = view.contract ? getPartnership(view.contract.declarer) : null;
+  const targetTricks = view.contract ? getTrickTarget(view.contract) : null;
+  const defenseTarget = targetTricks ? 14 - targetTricks : null;
+  const ourGoal =
+    targetTricks !== null && defenseTarget !== null
+      ? declarerSide === viewerSide
+        ? targetTricks
+        : defenseTarget
+      : null;
+  const hasTrickCounter = Boolean(view.contract && ourGoal !== null);
 
   const activeToastMessage = externalToast?.message ?? localToast?.message ?? null;
   const activeToastTone = externalToast?.tone ?? localToast?.tone ?? 'warning';
@@ -584,47 +619,20 @@ export function GameTable({
           embedded
         />
 
-        {hasActionPills && (
+        {canClaimRemaining && onClaimTricks && (
           <div
             data-testid="table-action-pills"
             className="flex flex-wrap items-center justify-center gap-1.5"
           >
-            {canClaimRemaining && onClaimTricks && (
-              <button
-                type="button"
-                onClick={onClaimTricks}
-                data-testid="claim-tricks-btn"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--hz-highlight)] bg-[var(--hz-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--hz-highlight)] transition-colors hover:bg-[var(--hz-highlight)] hover:text-white hz-focus-ring"
-              >
-                <CheckCircle2 className="h-3 w-3" />
-                Claim Remaining
-              </button>
-            )}
-
-            {showUndoTrick && onUndoTrick && (
-              <button
-                type="button"
-                onClick={onUndoTrick}
-                data-testid="undo-trick-btn"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hz-text-secondary)] transition-colors hover:border-[var(--hz-border-strong)] hover:text-[var(--hz-text)] hz-focus-ring"
-              >
-                <Undo2 className="h-3 w-3" />
-                Undo Trick
-              </button>
-            )}
-
-            {showHint && onRequestHint && (
-              <button
-                type="button"
-                onClick={onRequestHint}
-                disabled={!view.canAct}
-                data-testid="hint-btn"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hz-text-secondary)] transition-colors hover:border-[var(--hz-border-strong)] hover:text-[var(--hz-text)] disabled:cursor-not-allowed disabled:opacity-40 hz-focus-ring"
-              >
-                <Lightbulb className="h-3 w-3" />
-                Hint
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onClaimTricks}
+              data-testid="claim-tricks-btn"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--hz-highlight)] bg-[var(--hz-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--hz-highlight)] transition-colors hover:bg-[var(--hz-highlight)] hover:text-white hz-focus-ring"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              Claim Remaining
+            </button>
           </div>
         )}
       </div>
@@ -650,12 +658,12 @@ export function GameTable({
           factSheetsFlipped={view.factSheetsFlipped}
           highlightedCards={canPlayFromTopDummy ? highlightedCards : []}
           tapToConfirm={prefs.tapToConfirm}
-          onPlayCard={(card) => onPlayCard?.(card)}
+          onPlayCard={handlePlayCardFromTable}
           onIllegalCardClick={handleIllegalDummyClick}
         />
 
         {/* Middle Stage: Left Opponent | Center Arena / Auction / Scoring | Right Opponent */}
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-1 sm:gap-2 lg:grid lg:grid-cols-[290px_minmax(0,1fr)_290px] lg:items-center lg:gap-4">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-1 sm:gap-2 lg:grid lg:grid-cols-[290px_minmax(0,1fr)_290px] lg:items-stretch lg:gap-4">
           {/* Mobile compact opponent row (< lg) */}
           <div className="grid w-full max-w-md shrink-0 grid-cols-2 items-start gap-1.5 lg:hidden">
             <div className="flex min-w-0 flex-col items-start gap-1">
@@ -754,70 +762,72 @@ export function GameTable({
               )}
           </div>
 
-          {/* Center Focal Point (min-h-0 flex-1 keeps bottom HandFan unclipped on mobile) */}
-          <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto hz-scroll py-0.5 lg:max-h-full lg:flex-initial">
-            <div className="my-auto flex w-full justify-center">
-              {view.phase === 'bidding' && (
-                <BiddingDock
-                  auction={view.auction}
-                  dealer={view.dealer}
-                  currentTurn={view.currentTurn}
-                  highestBid={view.highestBid}
-                  legalBids={view.legalBids}
-                  canAct={view.canAct}
-                  seats={seats}
-                  level={view.level}
-                  fourColorDeck={prefs.fourColorDeck}
-                  onMakeBid={(bid) => onMakeBid?.(bid)}
-                  externalLevelRequest={externalLevelRequest}
-                  onSelectedLevelChange={handleSelectedBidLevelChange}
-                />
-              )}
-
-              {view.phase === 'choose_strain' && (
-                <StrainPicker
-                  highestBid={view.highestBid}
-                  currentTurn={view.currentTurn}
-                  canAct={view.canAct}
-                  yourHand={view.yourHand}
-                  seats={seats}
-                  fourColorDeck={prefs.fourColorDeck}
-                  onChooseStrain={(strain) => onChooseStrain?.(strain)}
-                />
-              )}
-
-              {view.phase === 'playing' && (
-                <PlayArena
-                  currentTrick={view.currentTrick}
-                  viewerSeat={view.viewerSeat}
-                  activeTurn={view.currentTurn}
-                  strain={view.contract?.strain ?? null}
-                  fourColorDeck={prefs.fourColorDeck}
-                  animationSpeed={prefs.animationSpeed}
-                  isTrickPaused={isTrickPaused}
-                  onSkipTrickPause={onSkipTrickPause}
-                />
-              )}
-
-              {view.phase === 'scored' && view.score && (
-                <ScoringSheet
-                  score={view.score}
-                  allHands={view.allHands}
-                  completedTricks={view.completedTricks ?? null}
-                  auction={view.auction}
-                  dealer={view.dealer}
-                  dealShareUrl={dealShareUrl}
-                  onReplayFromTrick={onReplayFromTrick}
-                  seats={seats}
-                  viewerSeat={view.viewerSeat}
-                  fourColorDeck={prefs.fourColorDeck}
-                  canControlDeal={canControlDeal}
-                  onNextHand={onNextHand}
-                  onReplayHand={onReplayHand}
-                />
-              )}
+          {/* Center Focal Point: PlayArena scales to fit with zero scroll; Bidding/Scoring scroll if needed */}
+          {isPlayingPhase ? (
+            <div className="flex h-full min-h-0 w-full flex-1 items-center justify-center overflow-visible py-0.5">
+              <PlayArena
+                currentTrick={view.currentTrick}
+                viewerSeat={view.viewerSeat}
+                activeTurn={view.currentTurn}
+                strain={view.contract?.strain ?? null}
+                fourColorDeck={prefs.fourColorDeck}
+                animationSpeed={prefs.animationSpeed}
+                isTrickPaused={isTrickPaused}
+                onSkipTrickPause={onSkipTrickPause}
+              />
             </div>
-          </div>
+          ) : (
+            <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto hz-scroll py-0.5 lg:max-h-full lg:flex-initial lg:self-center">
+              <div className="my-auto flex w-full justify-center">
+                {view.phase === 'bidding' && (
+                  <BiddingDock
+                    auction={view.auction}
+                    dealer={view.dealer}
+                    currentTurn={view.currentTurn}
+                    highestBid={view.highestBid}
+                    legalBids={view.legalBids}
+                    canAct={view.canAct}
+                    seats={seats}
+                    level={view.level}
+                    fourColorDeck={prefs.fourColorDeck}
+                    onMakeBid={(bid) => onMakeBid?.(bid)}
+                    externalLevelRequest={externalLevelRequest}
+                    onSelectedLevelChange={handleSelectedBidLevelChange}
+                  />
+                )}
+
+                {view.phase === 'choose_strain' && (
+                  <StrainPicker
+                    highestBid={view.highestBid}
+                    currentTurn={view.currentTurn}
+                    canAct={view.canAct}
+                    yourHand={view.yourHand}
+                    seats={seats}
+                    fourColorDeck={prefs.fourColorDeck}
+                    onChooseStrain={(strain) => onChooseStrain?.(strain)}
+                  />
+                )}
+
+                {view.phase === 'scored' && view.score && (
+                  <ScoringSheet
+                    score={view.score}
+                    allHands={view.allHands}
+                    completedTricks={view.completedTricks ?? null}
+                    auction={view.auction}
+                    dealer={view.dealer}
+                    dealShareUrl={dealShareUrl}
+                    onReplayFromTrick={onReplayFromTrick}
+                    seats={seats}
+                    viewerSeat={view.viewerSeat}
+                    fourColorDeck={prefs.fourColorDeck}
+                    canControlDeal={canControlDeal}
+                    onNextHand={onNextHand}
+                    onReplayHand={onReplayHand}
+                  />
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Desktop Right Seat (>= lg) */}
           <div className="hidden lg:flex lg:flex-col lg:items-end lg:justify-center lg:gap-1.5">
@@ -852,8 +862,26 @@ export function GameTable({
         </div>
 
         {/* Bottom / Viewer Hand Zone */}
-        <div className="flex shrink-0 flex-col items-center gap-1">
-          <div className="flex flex-wrap items-center justify-center gap-2">
+        <div className="relative flex shrink-0 flex-col items-center gap-1">
+          {/* Fallback centered mini-compass popup when PlayedCardsRow has no anchored card (e.g. spectator pressing L) */}
+          <AnimatePresence>
+            {peekingLastTrick &&
+              peekTrick &&
+              isPlayingPhase &&
+              (!showPlayedCardsRow || quittedTricks.length === 0) && (
+                <div className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 -translate-x-1/2">
+                  <LastTrickMiniPopup
+                    trick={peekTrick}
+                    viewerSeat={view.viewerSeat}
+                    seats={seats}
+                    fourColorDeck={prefs.fourColorDeck}
+                    onDismiss={() => setPeekingLastTrick(false)}
+                  />
+                </div>
+              )}
+          </AnimatePresence>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
             <SeatBadge
               seat={seatMap.bottom}
               info={seats[seatMap.bottom]}
@@ -867,6 +895,31 @@ export function GameTable({
               isViewer={view.viewerSeat === seatMap.bottom}
               compact
             />
+            {hasTrickCounter && ourGoal !== null && (
+              <div
+                data-testid="contract-progress-meter"
+                className="flex shrink-0 items-center gap-1.5 text-xs font-medium tabular-nums sm:text-sm"
+                aria-label={`Tricks: Us ${ourTricks} of ${ourGoal} needed, Them ${theirTricks}`}
+              >
+                <span className="text-[var(--hz-text-secondary)]">
+                  Us{' '}
+                  <strong
+                    className={
+                      ourTricks >= ourGoal
+                        ? 'text-[var(--hz-highlight)]'
+                        : 'text-[var(--hz-text)]'
+                    }
+                  >
+                    {ourTricks}
+                  </strong>
+                  <span className="text-[var(--hz-text-muted)]">/{ourGoal}</span>
+                </span>
+                <span className="text-[var(--hz-text-muted)]">·</span>
+                <span className="text-[var(--hz-text-secondary)]">
+                  Them <strong className="text-[var(--hz-text)]">{theirTricks}</strong>
+                </span>
+              </div>
+            )}
             {view.factSheets?.[seatMap.bottom] && (
               <FactSheetPill
                 entry={view.factSheets[seatMap.bottom]}
@@ -879,16 +932,21 @@ export function GameTable({
                 key={dealKey}
                 tricks={quittedTricks}
                 viewerSeat={view.viewerSeat}
+                seats={seats}
                 fourColorDeck={prefs.fourColorDeck}
                 animationSpeed={prefs.animationSpeed}
+                isPeekingLastTrick={peekingLastTrick && isPlayingPhase}
                 onPeekLastTrick={
-                  quittedTricks.length > 0 ? () => setLastTrickOpen(true) : undefined
+                  isPlayingPhase && quittedTricks.length > 0
+                    ? () => setPeekingLastTrick((prev) => !prev)
+                    : undefined
                 }
+                onDismissPeek={() => setPeekingLastTrick(false)}
               />
             )}
           </div>
 
-          {view.viewerSeat !== null ? (
+          {view.phase === 'scored' ? null : view.viewerSeat !== null ? (
             <HandFan
               cards={view.yourHand}
               legalCards={canPlayFromBottomHand ? view.legalCards : []}
@@ -897,7 +955,7 @@ export function GameTable({
               trumpSuit={trumpSuit}
               highlightedCards={canPlayFromBottomHand ? highlightedCards : []}
               tapToConfirm={prefs.tapToConfirm}
-              onPlayCard={(card) => onPlayCard?.(card)}
+              onPlayCard={handlePlayCardFromTable}
               onIllegalCardClick={handleIllegalBottomClick}
               label={
                 dummySeat === view.viewerSeat
@@ -925,17 +983,6 @@ export function GameTable({
         seats={seats}
         fourColorDeck={prefs.fourColorDeck}
         onClose={() => setAuctionOpen(false)}
-      />
-
-      {/* Last Trick Modal */}
-      <LastTrickPopover
-        open={lastTrickOpen}
-        trick={peekTrick}
-        viewerSeat={view.viewerSeat}
-        seats={seats}
-        strain={view.contract?.strain ?? null}
-        fourColorDeck={prefs.fourColorDeck}
-        onClose={() => setLastTrickOpen(false)}
       />
 
       {/* Keyboard Shortcuts Modal */}

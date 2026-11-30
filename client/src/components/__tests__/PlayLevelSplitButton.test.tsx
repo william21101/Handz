@@ -10,18 +10,16 @@ afterEach(() => {
 
 function renderButton(level: HandzLevel = 3) {
   const onSelectLevel = vi.fn();
-  const onNavigate = vi.fn();
   render(
     <MemoryRouter>
       <PlayLevelSplitButton
         level={level}
         getPlayHref={(lvl) => `/play?mode=bidding&level=${lvl}`}
         onSelectLevel={onSelectLevel}
-        onNavigate={onNavigate}
       />
     </MemoryRouter>,
   );
-  return { onSelectLevel, onNavigate };
+  return { onSelectLevel };
 }
 
 describe('PlayLevelSplitButton', () => {
@@ -45,14 +43,15 @@ describe('PlayLevelSplitButton', () => {
     expect(document.activeElement).toBe(current);
   });
 
-  it('picking a level saves it and starts play at that level', () => {
-    const { onSelectLevel, onNavigate } = renderButton(3);
-    fireEvent.click(screen.getByTestId('level-menu-toggle'));
+  it('picking a level only selects it and closes the menu without navigating', () => {
+    const { onSelectLevel } = renderButton(3);
+    const toggle = screen.getByTestId('level-menu-toggle');
+    fireEvent.click(toggle);
     fireEvent.click(screen.getByTestId('level-option-7'));
 
     expect(onSelectLevel).toHaveBeenCalledWith(7);
-    expect(onNavigate).toHaveBeenCalledWith('/play?mode=bidding&level=7');
     expect(screen.queryByTestId('level-menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
   });
 
   it('opens upward with an internal scroll limit when there is no room below', () => {

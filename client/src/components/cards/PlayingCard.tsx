@@ -4,7 +4,7 @@ import { RANK_LABELS, type Card } from '@handz/shared';
 import { SuitIcon, getSuitColorClass, getSuitColorToken } from './SuitIcon';
 import { formatCardAriaLabel } from '../table/tableUtils';
 
-export type PlayingCardSize = 'xs' | 'sm' | 'md' | 'lg';
+export type PlayingCardSize = 'xs' | 'sm' | 'md' | 'lg' | 'arena' | 'dummy';
 
 export interface PlayingCardProps {
   card?: Card;
@@ -37,7 +37,9 @@ const SIZE_CLASSES: Record<
     radius: string;
     rankText: string;
     indexSuit: number;
+    indexSuitClass?: string;
     centerSuit: number;
+    centerSuitClass?: string;
     padding: string;
   }
 > = {
@@ -72,6 +74,24 @@ const SIZE_CLASSES: Record<
     indexSuit: 15,
     centerSuit: 32,
     padding: 'p-1.5 sm:p-2',
+  },
+  arena: {
+    frame: 'hz-card-arena',
+    radius: 'rounded-[8px]',
+    rankText: 'text-[clamp(13px,8.2cqh,22px)]',
+    indexSuit: 14,
+    indexSuitClass: 'h-[clamp(10px,5.2cqh,15px)] w-[clamp(10px,5.2cqh,15px)]',
+    centerSuit: 26,
+    centerSuitClass: 'h-[clamp(16px,11cqh,30px)] w-[clamp(16px,11cqh,30px)]',
+    padding: 'p-[clamp(4px,2.2cqh,8px)]',
+  },
+  dummy: {
+    frame: 'hz-card-dummy',
+    radius: 'rounded-[7px]',
+    rankText: 'text-[13px] sm:text-[14px]',
+    indexSuit: 11,
+    centerSuit: 16,
+    padding: 'px-1.5 pt-[3px] pb-1',
   },
 };
 
@@ -134,7 +154,7 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
     const liftable = isButton && playable && !dimmed && !disabled;
 
     const frameVisualClass = [
-      'relative select-none text-left overflow-hidden transition-colors duration-150',
+      'relative flex flex-col items-stretch justify-start select-none text-left overflow-hidden transition-colors duration-150',
       spec.frame,
       spec.radius,
       spec.padding,
@@ -154,38 +174,72 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
       .filter(Boolean)
       .join(' ');
 
+    const isDummyColumnCard = size === 'dummy';
+
     const innerContent = (
       <div className={dimmed ? 'opacity-40 transition-opacity duration-150' : 'opacity-100'}>
-        {/* Top-left rank & suit index */}
-        <div
-          data-card-index="top-left"
-          className="relative z-10 flex w-fit flex-col items-center leading-none"
-          style={{ color: inkColor }}
-        >
-          <span
-            className={`font-bold tabular-nums leading-[0.95] ${spec.rankText} ${
-              isTen ? '-tracking-[0.07em]' : '-tracking-[0.02em]'
-            }`}
+        {/* Top index: horizontal strip on vertical dummy column cards so every stacked card stays readable */}
+        {isDummyColumnCard ? (
+          <div
+            data-card-index="top-left"
+            className="relative z-10 flex w-full items-center justify-between leading-none"
+            style={{ color: inkColor }}
           >
-            {rankLabel}
-          </span>
-          <SuitIcon
-            suit={card.suit}
-            fourColorDeck={fourColorDeck}
-            surface="card"
-            size={spec.indexSuit}
-            className="mt-0.5"
-          />
-          {/* Subtle editorial green trump dot placed in top-left index so it stays visible when fanned */}
-          {isTrump && size !== 'xs' && (
+            <span className="inline-flex items-center gap-0.5">
+              <span
+                className={`font-bold tabular-nums leading-none ${spec.rankText} ${
+                  isTen ? '-tracking-[0.07em]' : '-tracking-[0.02em]'
+                }`}
+              >
+                {rankLabel}
+              </span>
+              <SuitIcon
+                suit={card.suit}
+                fourColorDeck={fourColorDeck}
+                surface="card"
+                size={spec.indexSuit}
+              />
+            </span>
+            {isTrump && (
+              <span
+                aria-hidden="true"
+                data-testid="trump-dot"
+                title="Trump suit"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--hz-highlight)]"
+              />
+            )}
+          </div>
+        ) : (
+          <div
+            data-card-index="top-left"
+            className="relative z-10 flex w-fit flex-col items-center leading-none"
+            style={{ color: inkColor }}
+          >
             <span
-              aria-hidden="true"
-              data-testid="trump-dot"
-              title="Trump suit"
-              className="mt-1 h-1.5 w-1.5 rounded-full bg-[var(--hz-highlight)]"
+              className={`font-bold tabular-nums leading-[0.95] ${spec.rankText} ${
+                isTen ? '-tracking-[0.07em]' : '-tracking-[0.02em]'
+              }`}
+            >
+              {rankLabel}
+            </span>
+            <SuitIcon
+              suit={card.suit}
+              fourColorDeck={fourColorDeck}
+              surface="card"
+              size={spec.indexSuit}
+              className={`mt-0.5 ${spec.indexSuitClass ?? ''}`}
             />
-          )}
-        </div>
+            {/* Subtle editorial green trump dot placed in top-left index so it stays visible when fanned */}
+            {isTrump && size !== 'xs' && (
+              <span
+                aria-hidden="true"
+                data-testid="trump-dot"
+                title="Trump suit"
+                className="mt-1 h-1.5 w-1.5 rounded-full bg-[var(--hz-highlight)]"
+              />
+            )}
+          </div>
+        )}
 
         {/* Clean lower-right suit pip */}
         <div
@@ -197,7 +251,7 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
             fourColorDeck={fourColorDeck}
             surface="card"
             size={isHonor ? Math.round(spec.centerSuit * 1.05) : spec.centerSuit}
-            className={isHonor ? 'opacity-95' : 'opacity-80'}
+            className={`${isHonor ? 'opacity-95' : 'opacity-80'} ${spec.centerSuitClass ?? ''}`}
           />
         </div>
       </div>
@@ -234,7 +288,7 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
         data-suit-color={suitColorTag}
         data-color-mode={fourColorDeck ? '4-color' : '2-color'}
         data-playable={playable ? 'true' : 'false'}
-        whileHover={liftable ? { y: -10 } : undefined}
+        whileHover={liftable ? (isDummyColumnCard ? { x: 4 } : { y: -10 }) : undefined}
         whileTap={liftable ? { scale: 0.97 } : undefined}
         transition={{ type: 'spring', stiffness: 460, damping: 28 }}
         className={frameVisualClass}

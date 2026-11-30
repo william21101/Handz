@@ -87,7 +87,7 @@ export function PlayArena({
           : undefined
       }
       aria-label={canSkip ? 'Trick complete — click to continue' : 'Current trick arena'}
-      className={`relative mx-auto flex h-[min(256px,35dvh)] min-h-[176px] w-full max-w-[310px] items-center justify-center rounded-2xl border border-[var(--hz-border-arena)] bg-[var(--hz-arena)] p-2.5 sm:max-w-[390px] sm:p-3.5 ${
+      className={`hz-play-arena relative mx-auto flex h-full max-h-[268px] min-h-[124px] w-full max-w-[310px] items-center justify-center rounded-2xl border border-[var(--hz-border-arena)] bg-[var(--hz-arena)] p-2 sm:max-w-[390px] sm:p-3 ${
         canSkip ? 'cursor-pointer' : ''
       } hz-focus-ring`}
     >
@@ -122,7 +122,7 @@ export function PlayArena({
                   >
                     <PlayingCard
                       card={play.card}
-                      size="lg"
+                      size="arena"
                       fourColorDeck={fourColorDeck}
                       highlighted={isWinner}
                       isTrump={trumpSuit !== null && play.card.suit === trumpSuit}

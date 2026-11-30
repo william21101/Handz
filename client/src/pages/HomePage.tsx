@@ -74,20 +74,7 @@ export function HomePage() {
     >
       {/* Editorial Masthead */}
       <header className="w-full shrink-0 border-b border-[var(--hz-border)]">
-        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-5">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 font-editorial text-xl font-bold text-[var(--hz-text)] hz-focus-ring rounded"
-          >
-            <SuitIcon
-              suit="S"
-              fourColorDeck={prefs.fourColorDeck}
-              surface="ui"
-              size={15}
-            />
-            <span>Handz</span>
-          </Link>
-
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-end px-5">
           <div className="flex items-center gap-3">
             {editingNick ? (
               <input
@@ -164,12 +151,18 @@ export function HomePage() {
             ))}
           </div>
 
-          <h1 className="font-editorial text-3xl font-bold leading-none text-[var(--hz-text)] sm:text-4xl">
-            Simple Bridge.
+          <h1 className="inline-flex items-center justify-center gap-2.5 font-editorial text-5xl font-bold leading-none tracking-tight text-[var(--hz-text)] sm:text-6xl">
+            <SuitIcon
+              suit="S"
+              fourColorDeck={prefs.fourColorDeck}
+              surface="ui"
+              size={32}
+              className="h-8 w-8 sm:h-9 sm:w-9"
+            />
+            <span>Handz</span>
           </h1>
-          <p className="mt-2 text-sm leading-snug text-[var(--hz-text-secondary)]">
-            9 progressive Handz levels — from open Fact Sheets to full Contract
-            Bridge — plus instant Quick Play and live tables.
+          <p className="mt-2.5 text-sm leading-snug text-[var(--hz-text-secondary)]">
+            Simple bridge, solo or with friends.
           </p>
         </div>
 
@@ -188,7 +181,6 @@ export function HomePage() {
             level={lastLevel}
             getPlayHref={(lvl) => `/play?mode=bidding&level=${lvl}`}
             onSelectLevel={setLastLevel}
-            onNavigate={(href) => navigate(href)}
           />
         </div>
 

@@ -215,9 +215,6 @@ export function SoloTablePage() {
       onNextHand={handleNextHand}
       onReplayHand={controller.replayHand}
       onClaimTricks={controller.claimTricks}
-      onUndoTrick={controller.undoTrick}
-      canUndoTrick={snap.canUndoTrick}
-      onRequestHint={controller.requestHint}
       onReplayFromTrick={controller.replayFromTrick}
       sessionScore={snap.sessionScore}
       handHistory={snap.handHistory}
@@ -227,7 +224,6 @@ export function SoloTablePage() {
       isTrickPaused={snap.isTrickPaused}
       canControlDeal={true}
       headerExtra={levelSwitcher}
-      highlightedCards={snap.hintCard ? [snap.hintCard] : []}
       externalToast={snap.errorToast}
     />
   );

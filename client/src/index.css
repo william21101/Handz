@@ -189,7 +189,35 @@ body {
   height: 100px;
 }
 
+/* Center trick arena scales cards directly to its own height (never scrolls or clips) */
+.hz-play-arena {
+  container-type: size;
+}
+.hz-card-arena {
+  width: 66px;
+  height: 92px;
+  height: clamp(54px, 43cqh, 112px);
+  width: calc(clamp(54px, 43cqh, 112px) * 0.72);
+}
+
+/* Vertical dummy suit-column cards & overlap step
+ * Keep --hz-dummy-step generously above the top index bar (~18px) so every stacked card is 100% readable. */
+:root {
+  --hz-dummy-card-w: 56px;
+  --hz-dummy-card-h: 56px;
+  --hz-dummy-step: 24px;
+}
+.hz-card-dummy {
+  width: var(--hz-dummy-card-w);
+  height: var(--hz-dummy-card-h);
+}
+
 @media (min-width: 640px) {
+  :root {
+    --hz-dummy-card-w: 64px;
+    --hz-dummy-card-h: 62px;
+    --hz-dummy-step: 25px;
+  }
   .hz-card-sm {
     width: 62px;
     height: 86px;
@@ -213,6 +241,11 @@ body {
 
 /* Compact smoothly on shorter laptop / split-screen viewports */
 @media (max-height: 780px) {
+  :root {
+    --hz-dummy-card-w: 56px;
+    --hz-dummy-card-h: 52px;
+    --hz-dummy-step: 23px;
+  }
   .hz-card-sm {
     width: 52px;
     height: 72px;
@@ -227,7 +260,12 @@ body {
   }
 }
 
-@media (max-height: 650px) {
+@media (max-height: 660px) {
+  :root {
+    --hz-dummy-card-w: 50px;
+    --hz-dummy-card-h: 46px;
+    --hz-dummy-step: 21px;
+  }
   .hz-card-sm {
     width: 44px;
     height: 60px;

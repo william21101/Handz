@@ -8,24 +8,22 @@ export interface PlayLevelSplitButtonProps {
   level: HandzLevel;
   /** Builds the play URL for a given level. */
   getPlayHref: (level: HandzLevel) => string;
-  /** Called when a level is picked from the menu (before navigating to play it). */
+  /** Called when a level is picked from the menu (updates selection without navigating). */
   onSelectLevel: (level: HandzLevel) => void;
-  /** Navigates to the play URL (injected so the component stays router-agnostic in tests). */
-  onNavigate: (href: string) => void;
 }
 
 const MENU_MAX_HEIGHT = 480;
 const MENU_MIN_HEIGHT = 180;
 const MENU_VIEWPORT_MARGIN = 12;
 
-/** the main part starts a bidding game at the current level,
- * the chevron opens a menu to pick (and immediately play) any of the 9 levels.
+/**
+ * Split button: the main part starts a bidding game at the selected level,
+ * and the chevron opens a menu to change the selected level without leaving the page.
  */
 export function PlayLevelSplitButton({
   level,
   getPlayHref,
   onSelectLevel,
-  onNavigate,
 }: PlayLevelSplitButtonProps) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{
@@ -79,8 +77,7 @@ export function PlayLevelSplitButton({
 
   const pick = (lvl: HandzLevel) => {
     onSelectLevel(lvl);
-    setOpen(false);
-    onNavigate(getPlayHref(lvl));
+    close(true);
   };
 
   const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

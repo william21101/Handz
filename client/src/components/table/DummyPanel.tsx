@@ -128,24 +128,8 @@ export function DummyPanel({
   }, [activePendingKey]);
 
   const totalCount = flatCards.length;
-
-  const overlapClass =
-    totalCount >= 11
-      ? '-ml-[26px] sm:-ml-[24px] md:-ml-[18px]'
-      : totalCount >= 8
-        ? '-ml-[20px] sm:-ml-[18px] md:-ml-[12px]'
-        : totalCount >= 5
-          ? '-ml-[10px] sm:-ml-[8px] md:-ml-[4px]'
-          : 'ml-1 sm:ml-1.5';
-
-  const suitGapClass =
-    totalCount >= 11
-      ? '-ml-[20px] sm:-ml-[10px] md:ml-[6px]'
-      : totalCount >= 8
-        ? '-ml-[12px] sm:-ml-[2px] md:ml-[10px]'
-        : totalCount >= 5
-          ? '-ml-[2px] sm:ml-[8px] md:ml-[14px]'
-          : 'ml-2.5 sm:ml-4';
+  // Always keep at least 20px exposed per card so every stacked card's rank & suit stay fully visible
+  const columnOverlapMargin = 'calc(var(--hz-dummy-step) - var(--hz-dummy-card-h))';
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -217,23 +201,20 @@ export function DummyPanel({
         )}
       </div>
 
-      {showOpenCards && (
+      {showOpenCards && totalCount > 0 && (
         <div
           role="group"
           aria-label={`Dummy cards (${totalCount} remaining)`}
-          className="flex max-w-full items-end justify-center pt-1.5"
+          data-dummy-layout="vertical-columns"
+          className="flex max-w-full items-start justify-center gap-2 pt-0.5 sm:gap-3"
         >
-          {totalCount === 0 ? (
-            <span className="py-2 text-xs text-[var(--hz-text-muted)]">
-              Dummy empty
-            </span>
-          ) : (
-            groups.map((group, groupIdx) => {
+          {groups.map((group) => {
               const isTrumpGroup = trumpSuit !== null && group.suit === trumpSuit;
               return (
                 <div
                   key={group.suit}
-                  className={`flex items-end ${groupIdx > 0 ? suitGapClass : ''}`}
+                  data-testid={`dummy-suit-col-${group.suit}`}
+                  className="flex flex-col items-center"
                 >
                   {group.cards.map((card, idxInGroup) => {
                     const flatIdx = runningIndex++;
@@ -248,23 +229,26 @@ export function DummyPanel({
                       <motion.div
                         key={key}
                         layout="position"
-                        animate={{ y: isSelected ? -14 : isLegal ? -6 : 0 }}
+                        animate={{ x: isSelected ? 6 : 0 }}
                         transition={{
                           type: 'spring',
                           stiffness: 420,
                           damping: 30,
                         }}
-                        style={{ zIndex: isSelected ? 45 : flatIdx + 1 }}
-                        className={`relative hover:z-40 focus-within:z-40 ${
-                          idxInGroup > 0 ? overlapClass : ''
-                        }`}
+                        style={{
+                          // Keep natural top-to-bottom stacking order so hovering/focusing a card
+                          // never covers the cards stacked below it in the same suit column.
+                          zIndex: idxInGroup + 1,
+                          marginTop: idxInGroup > 0 ? columnOverlapMargin : undefined,
+                        }}
+                        className="relative"
                       >
                         <PlayingCard
                           ref={(el) => {
                             buttonRefs.current[flatIdx] = el;
                           }}
                           card={card}
-                          size="sm"
+                          size="dummy"
                           fourColorDeck={fourColorDeck}
                           playable={isLegal}
                           dimmed={isDimmed}
@@ -307,8 +291,7 @@ export function DummyPanel({
                   })}
                 </div>
               );
-            })
-          )}
+            })}
         </div>
       )}
     </section>

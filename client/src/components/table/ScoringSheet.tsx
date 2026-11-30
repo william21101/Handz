@@ -67,13 +67,13 @@ export function ScoringSheet({
         transition={{ duration: 0.16 }}
         aria-label="Hand scoring summary"
         data-testid="scoring-sheet"
-        className="mx-auto w-full max-w-md rounded-xl border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] p-5 shadow-[var(--hz-sheet-shadow)]"
+        className="mx-auto w-full max-w-md rounded-xl border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] p-4 shadow-[var(--hz-sheet-shadow)] sm:p-5"
       >
         {/* Top Result Row */}
         <div className="flex items-baseline justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-lg font-bold text-[var(--hz-text)]">
-              <span className="font-editorial text-2xl">
+              <span className="font-editorial text-xl sm:text-2xl">
                 {score.made ? 'Contract Made' : `Down ${score.undertricks}`}
               </span>
               <span className="text-[var(--hz-text-muted)]">·</span>
@@ -106,7 +106,7 @@ export function ScoringSheet({
 
           <div
             data-testid="scoring-viewer-delta"
-            className={`shrink-0 text-2xl font-bold tabular-nums ${
+            className={`shrink-0 text-xl font-bold tabular-nums sm:text-2xl ${
               goodForViewer ? 'text-[var(--hz-highlight)]' : 'text-[var(--hz-danger)]'
             }`}
           >
@@ -115,7 +115,7 @@ export function ScoringSheet({
         </div>
 
         {/* Slim Tricks Progress Bar */}
-        <div className="relative mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[var(--hz-surface-subtle)]">
+        <div className="relative mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--hz-surface-subtle)] sm:mt-3.5">
           <div
             style={{ width: `${pctWon}%` }}
             className={`h-full rounded-full transition-all duration-500 ${
@@ -130,11 +130,11 @@ export function ScoringSheet({
         </div>
 
         {/* Itemized Breakdown */}
-        <ul className="mt-4 divide-y divide-[var(--hz-border)] border-y border-[var(--hz-border)] text-xs">
+        <ul className="mt-2.5 divide-y divide-[var(--hz-border)] border-y border-[var(--hz-border)] text-xs sm:mt-3.5">
           {score.breakdown.map((item, idx) => (
             <li
               key={`${item.label}-${idx}`}
-              className="flex items-center justify-between py-2"
+              className="flex items-center justify-between py-1.5"
             >
               <span className="text-[var(--hz-text-secondary)]">{item.label}</span>
               <span
@@ -148,7 +148,7 @@ export function ScoringSheet({
               </span>
             </li>
           ))}
-          <li className="flex items-center justify-between py-2 font-semibold text-[var(--hz-text)]">
+          <li className="flex items-center justify-between py-1.5 font-semibold text-[var(--hz-text)]">
             <span>Net Declarer Score</span>
             <span
               className={`tabular-nums ${
@@ -164,12 +164,12 @@ export function ScoringSheet({
 
         {/* Inspect All 4 Hands (NSEW Compass + Trick Walkthrough) */}
         {allHands && (
-          <div className="mt-3.5">
+          <div className="mt-2.5 sm:mt-3">
             <button
               type="button"
               onClick={() => setInspectOpen(true)}
               data-testid="open-deal-inspector"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[var(--hz-border)] bg-[var(--hz-bg)] py-2 text-xs font-semibold text-[var(--hz-text)] transition-colors hover:border-[var(--hz-border-strong)] hz-focus-ring"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[var(--hz-border)] bg-[var(--hz-bg)] py-1.5 text-xs font-semibold text-[var(--hz-text)] transition-colors hover:border-[var(--hz-border-strong)] hz-focus-ring sm:py-2"
             >
               <Eye className="h-3.5 w-3.5 text-[var(--hz-text-secondary)]" />
               {completedTricks && completedTricks.length > 0
@@ -180,13 +180,13 @@ export function ScoringSheet({
         )}
 
         {/* Pill Actions */}
-        <div className="mt-3.5 flex gap-2">
+        <div className="mt-2.5 flex gap-2 sm:mt-3">
           {onReplayHand && (
             <button
               type="button"
               onClick={onReplayHand}
               disabled={!canControlDeal}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40 hz-focus-ring"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] px-4 py-2 text-xs font-semibold text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40 hz-focus-ring sm:py-2.5"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Replay
@@ -197,7 +197,7 @@ export function ScoringSheet({
               type="button"
               onClick={onNextHand}
               disabled={!canControlDeal}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--hz-accent-text)] transition-opacity hover:opacity-88 disabled:cursor-not-allowed disabled:opacity-40 hz-focus-ring"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-accent)] px-4 py-2 text-xs font-semibold text-[var(--hz-accent-text)] transition-opacity hover:opacity-88 disabled:cursor-not-allowed disabled:opacity-40 hz-focus-ring sm:py-2.5"
             >
               Next Hand
               <ArrowRight className="h-3.5 w-3.5" />
