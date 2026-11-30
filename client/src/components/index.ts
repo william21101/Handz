@@ -28,6 +28,7 @@ export {
   type AuctionGridProps,
   type AuctionHistoryPopoverProps,
 } from './table/AuctionHistoryPopover';
+export { PlayedCardsRow, type PlayedCardsRowProps } from './table/PlayedCardsRow';
 export {
   LastTrickPopover,
   type LastTrickPopoverProps,

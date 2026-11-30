@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   FastForward,
   Gavel,
-  History,
   Keyboard,
   ListChecks,
   MessageSquare,
@@ -34,7 +33,6 @@ export interface TopBarHudProps {
   view: SanitizedGameView;
   prefs: TableUiPreferences;
   onChangePrefs: (patch: Partial<TableUiPreferences>) => void;
-  onOpenLastTrick: () => void;
   onOpenAuctionHistory?: () => void;
   onOpenShortcuts?: () => void;
   sessionScore?: SessionScore | null;
@@ -73,7 +71,6 @@ export function TopBarHud({
   view,
   prefs,
   onChangePrefs,
-  onOpenLastTrick,
   onOpenAuctionHistory,
   onOpenShortcuts,
   sessionScore = null,
@@ -300,17 +297,6 @@ export function TopBarHud({
               <Gavel className="h-4 w-4" />
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onOpenLastTrick}
-            disabled={!view.lastTrick}
-            title={view.lastTrick ? 'Last trick (L)' : 'No completed trick yet'}
-            aria-label="Last trick"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--hz-text-secondary)] transition-colors hover:bg-[var(--hz-surface-hover)] hover:text-[var(--hz-text)] disabled:cursor-not-allowed disabled:opacity-30 sm:h-8 sm:w-8 hz-focus-ring"
-          >
-            <History className="h-4 w-4" />
-          </button>
 
           {showChat && onToggleChat && (
             <button

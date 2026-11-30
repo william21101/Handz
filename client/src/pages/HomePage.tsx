@@ -1,14 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Moon, Plus, Sun, Users } from 'lucide-react';
-import {
-  HANDZ_LEVELS,
-  LEVEL_CONFIGS,
-  type HandzLevel,
-} from '@handz/shared';
 import { PlayingCard } from '../components/cards/PlayingCard';
 import { SuitIcon } from '../components/cards/SuitIcon';
 import { Toast } from '../components/common/Toast';
+import { PlayLevelSplitButton } from '../components/home/PlayLevelSplitButton';
 import { remoteRoomController } from '../controllers/RemoteRoomController';
 import { getSanitizedNickname, useAppStore } from '../store/useAppStore';
 
@@ -188,38 +184,12 @@ export function HomePage() {
             <ArrowRight className="h-4 w-4" />
           </Link>
 
-          <Link
-            to={`/play?mode=bidding&level=${lastLevel}`}
-            data-testid="cta-solo-bidding"
-            className="inline-flex w-full items-center justify-center rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] px-5 py-2 text-sm font-semibold text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] hz-focus-ring"
-          >
-            Play with Bidding · Lvl {lastLevel}
-          </Link>
-
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <label
-              htmlFor="home-level-select"
-              className="shrink-0 text-xs font-medium text-[var(--hz-text-muted)]"
-            >
-              Handz level
-            </label>
-            <select
-              id="home-level-select"
-              data-testid="home-level-select"
-              aria-label="Choose starting Handz level (1 to 9)"
-              value={String(lastLevel)}
-              onChange={(e) =>
-                setLastLevel(Number(e.target.value) as HandzLevel)
-              }
-              className="min-w-0 flex-1 cursor-pointer truncate rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-3 py-1 text-xs font-medium text-[var(--hz-text)] transition-colors hover:border-[var(--hz-border-strong)] hz-focus-ring"
-            >
-              {HANDZ_LEVELS.map((lvl) => (
-                <option key={lvl} value={String(lvl)}>
-                  Lvl {lvl} · {LEVEL_CONFIGS[lvl].title}
-                </option>
-              ))}
-            </select>
-          </div>
+          <PlayLevelSplitButton
+            level={lastLevel}
+            getPlayHref={(lvl) => `/play?mode=bidding&level=${lvl}`}
+            onSelectLevel={setLastLevel}
+            onNavigate={(href) => navigate(href)}
+          />
         </div>
 
         <hr className="my-4 border-[var(--hz-border)]" />

@@ -35,6 +35,7 @@ import { HandFan } from './HandFan';
 import { HandHistoryDrawer } from './HandHistoryDrawer';
 import { LastTrickPopover } from './LastTrickPopover';
 import { PlayArena } from './PlayArena';
+import { PlayedCardsRow } from './PlayedCardsRow';
 import { ScoringSheet } from './ScoringSheet';
 import { SeatBadge } from './SeatBadge';
 import { ShortcutsModal } from './ShortcutsModal';
@@ -526,6 +527,21 @@ export function GameTable({
     showToast(reason, 'warning');
   };
 
+  // Duplicate-style quitted cards: every completed trick, except one still on display in the arena
+  const allCompletedTricks =
+    view.completedTricks && view.completedTricks.length > 0
+      ? view.completedTricks
+      : view.lastTrick && view.completedTricksCount === 1
+        ? [view.lastTrick]
+        : [];
+  const quittedTricks =
+    isTrickPaused && allCompletedTricks.length > 0
+      ? allCompletedTricks.slice(0, -1)
+      : allCompletedTricks;
+  const peekTrick = quittedTricks[quittedTricks.length - 1] ?? view.lastTrick ?? null;
+  const showPlayedCardsRow =
+    view.viewerSeat !== null && (view.phase === 'playing' || view.phase === 'scored');
+
   const canClaimRemaining = Boolean(
     view.canClaimRemaining && onClaimTricks && isPlayingPhase,
   );
@@ -547,7 +563,6 @@ export function GameTable({
         view={view}
         prefs={prefs}
         onChangePrefs={onChangePrefs}
-        onOpenLastTrick={() => setLastTrickOpen(true)}
         onOpenAuctionHistory={() => setAuctionOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         sessionScore={sessionScore}
@@ -859,6 +874,18 @@ export function GameTable({
                 fourColorDeck={prefs.fourColorDeck}
               />
             )}
+            {showPlayedCardsRow && view.viewerSeat !== null && (
+              <PlayedCardsRow
+                key={dealKey}
+                tricks={quittedTricks}
+                viewerSeat={view.viewerSeat}
+                fourColorDeck={prefs.fourColorDeck}
+                animationSpeed={prefs.animationSpeed}
+                onPeekLastTrick={
+                  quittedTricks.length > 0 ? () => setLastTrickOpen(true) : undefined
+                }
+              />
+            )}
           </div>
 
           {view.viewerSeat !== null ? (
@@ -903,7 +930,7 @@ export function GameTable({
       {/* Last Trick Modal */}
       <LastTrickPopover
         open={lastTrickOpen}
-        trick={view.lastTrick}
+        trick={peekTrick}
         viewerSeat={view.viewerSeat}
         seats={seats}
         strain={view.contract?.strain ?? null}

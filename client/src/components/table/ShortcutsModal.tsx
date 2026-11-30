@@ -40,7 +40,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Views',
     items: [
-      { keys: ['L'], description: 'Last Trick' },
+      { keys: ['L'], description: 'Peek at Last Trick' },
       { keys: ['A'], description: 'Auction History' },
       { keys: ['Enter'], description: 'Next Hand (after scoring)' },
       { keys: ['?'], description: 'Keyboard Shortcuts' },

@@ -14,6 +14,7 @@ import { DummyPanel } from '../table/DummyPanel';
 import { FactSheetPill } from '../table/FactSheetPill';
 import { GameTable } from '../table/GameTable';
 import { HandFan } from '../table/HandFan';
+import { PlayedCardsRow } from '../table/PlayedCardsRow';
 import { ScoringSheet } from '../table/ScoringSheet';
 import { TopBarHud } from '../table/TopBarHud';
 import {
@@ -523,6 +524,125 @@ describe('HandFan tap-to-confirm and trump sorting', () => {
   });
 });
 
+describe('PlayedCardsRow (duplicate-style quitted cards)', () => {
+  const trick = (index: number, winner: Seat, southCard: Card) => ({
+    index,
+    leader: 'W' as Seat,
+    winner,
+    plays: [
+      { seat: 'W' as Seat, card: { suit: 'C' as const, rank: 2 as const } },
+      { seat: 'N' as Seat, card: { suit: 'C' as const, rank: 3 as const } },
+      { seat: 'E' as Seat, card: { suit: 'C' as const, rank: 4 as const } },
+      { seat: 'S' as Seat, card: southCard },
+    ],
+  });
+
+  it('turns won tricks vertical and lost tricks horizontal, from the viewer side', () => {
+    const onPeek = vi.fn();
+    render(
+      <PlayedCardsRow
+        tricks={[
+          trick(0, 'N', { suit: 'C', rank: 9 }), // partner won -> our side
+          trick(1, 'E', { suit: 'D', rank: 5 }), // opponent won
+          trick(2, 'S', { suit: 'S', rank: 14 }), // we won
+        ]}
+        viewerSeat="S"
+        fourColorDeck={false}
+        animationSpeed="normal"
+        onPeekLastTrick={onPeek}
+      />,
+    );
+
+    expect(screen.getByTestId('played-card-0').getAttribute('data-orientation')).toBe('vertical');
+    expect(screen.getByTestId('played-card-1').getAttribute('data-orientation')).toBe('horizontal');
+    expect(screen.getByTestId('played-card-2').getAttribute('data-orientation')).toBe('vertical');
+    expect(screen.getByTestId('played-cards-row').getAttribute('aria-label')).toContain(
+      '2 won (vertical), 1 lost (horizontal)',
+    );
+
+    // Only the latest card is peekable
+    const peekButtons = screen.getAllByTestId('peek-last-trick-btn');
+    expect(peekButtons).toHaveLength(1);
+    expect(screen.getByTestId('played-card-2').contains(peekButtons[0]!)).toBe(true);
+    fireEvent.click(peekButtons[0]!);
+    expect(onPeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('flips orientation for East/West viewers', () => {
+    render(
+      <PlayedCardsRow
+        tricks={[trick(0, 'N', { suit: 'C', rank: 9 })]}
+        viewerSeat="E"
+        fourColorDeck={false}
+        animationSpeed="fast"
+      />,
+    );
+    expect(screen.getByTestId('played-card-0').getAttribute('data-orientation')).toBe('horizontal');
+    expect(screen.queryByTestId('peek-last-trick-btn')).toBeNull();
+  });
+
+  it('GameTable keeps the paused trick in the arena, then quits it, and peeks via the latest card', async () => {
+    const t0 = trick(0, 'S', { suit: 'C', rank: 11 });
+    const t1 = trick(1, 'W', { suit: 'H', rank: 6 });
+    const { rerender } = render(
+      <GameTable
+        view={makeBaseView({ completedTricks: [t0, t1], completedTricksCount: 2, lastTrick: t1 })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        isTrickPaused={true}
+      />,
+    );
+
+    // Trick 2 is still displayed in the arena, so only trick 1 is turned down
+    expect(screen.getByTestId('played-card-0')).toBeTruthy();
+    expect(screen.queryByTestId('played-card-1')).toBeNull();
+
+    rerender(
+      <GameTable
+        view={makeBaseView({ completedTricks: [t0, t1], completedTricksCount: 2, lastTrick: t1 })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        isTrickPaused={false}
+      />,
+    );
+    expect(screen.getByTestId('played-card-1').getAttribute('data-orientation')).toBe('horizontal');
+
+    // The top-bar Last Trick button is gone; peeking happens on the latest quitted card
+    expect(screen.queryByRole('button', { name: 'Last trick' })).toBeNull();
+    fireEvent.click(screen.getByTestId('peek-last-trick-btn'));
+    const popover = screen.getByTestId('last-trick-popover');
+    expect(popover.getAttribute('aria-label')).toBe('Last trick (Trick 2)');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('last-trick-popover')).toBeNull();
+    });
+  });
+
+  it('is hidden for spectators and during the auction', () => {
+    const { rerender } = render(
+      <GameTable
+        view={makeBaseView({ viewerSeat: null, yourHand: [] })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('played-cards-row')).toBeNull();
+
+    rerender(
+      <GameTable
+        view={makeBaseView({ phase: 'bidding', contract: null, legalBids: ['P'] })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('played-cards-row')).toBeNull();
+  });
+});
+
 describe('AuctionHistoryPopover', () => {
   it('renders dealer, final contract, and N/E/S/W auction grid and closes on Escape', () => {
     const onClose = vi.fn();
@@ -683,7 +803,6 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
         view={makeBaseView()}
         prefs={DEFAULT_UI_PREFERENCES}
         onChangePrefs={onChangePrefs}
-        onOpenLastTrick={() => {}}
         headerExtra={<span data-testid="custom-extra">Lvl 4</span>}
       />,
     );
