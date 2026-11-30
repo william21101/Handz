@@ -1,0 +1,273 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* ==========================================================================
+   Handz Design System — NYT Editorial
+   Default: Editorial Paper ([data-theme="light"])
+   Alternate: Editorial Ink ([data-theme="dark"])
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Paper canvas & crisp flat surfaces */
+  --hz-bg: #f7f5f0;
+  --hz-surface: #ffffff;
+  --hz-surface-elevated: #ffffff;
+  --hz-surface-subtle: #efece4;
+  --hz-surface-hover: #e7e3d8;
+  --hz-arena: #ffffff;
+  --hz-overlay: rgba(18, 18, 18, 0.42);
+
+  /* Ink & paper borders */
+  --hz-border: #dcd8ce;
+  --hz-border-strong: #121212;
+  --hz-border-arena: #d5d1c6;
+
+  /* Editorial typography */
+  --hz-text: #121212;
+  --hz-text-secondary: #52524e;
+  --hz-text-muted: #787771;
+
+  /* Primary Ink Pill & Editorial Forest Highlight */
+  --hz-accent: #121212;
+  --hz-accent-strong: #2b2b2b;
+  --hz-accent-text: #ffffff;
+  --hz-highlight: #2e6f40;
+  --hz-accent-soft: #ebf4ee;
+  --hz-accent-ring: rgba(46, 111, 64, 0.35);
+
+  /* Semantic states */
+  --hz-success: #2e6f40;
+  --hz-success-soft: #ebf4ee;
+  --hz-danger: #c62828;
+  --hz-danger-soft: #fdecec;
+  --hz-info: #1d4ed8;
+  --hz-info-soft: #eff6ff;
+
+  /* Crisp printed playing cards */
+  --hz-card-face: #ffffff;
+  --hz-card-face-edge: #121212;
+  --hz-card-back-base: #121212;
+  --hz-card-back-trim: #e7e3d8;
+  --hz-card-shadow: 2px 2px 0 rgba(18, 18, 18, 0.11);
+  --hz-card-shadow-lift: 3px 3px 0 rgba(46, 111, 64, 0.28);
+  --hz-sheet-shadow: 4px 4px 0 rgba(18, 18, 18, 0.08);
+
+  /* Suit ink on playing card face */
+  --hz-suit-spade-card: #121212;
+  --hz-suit-heart-card: #c62828;
+  --hz-suit-diamond-2c-card: #c62828;
+  --hz-suit-club-2c-card: #121212;
+  --hz-suit-diamond-4c-card: #1d4ed8;
+  --hz-suit-club-4c-card: #2e6f40;
+
+  /* Suit ink on UI surfaces */
+  --hz-suit-spade-ui: #121212;
+  --hz-suit-heart-ui: #c62828;
+  --hz-suit-diamond-2c-ui: #c62828;
+  --hz-suit-club-2c-ui: #121212;
+  --hz-suit-diamond-4c-ui: #1d4ed8;
+  --hz-suit-club-4c-ui: #2e6f40;
+  --hz-suit-nt-ui: #121212;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* NYT Games Dark Ink */
+  --hz-bg: #121212;
+  --hz-surface: #1b1b1b;
+  --hz-surface-elevated: #202020;
+  --hz-surface-subtle: #252525;
+  --hz-surface-hover: #2f2f2f;
+  --hz-arena: #181818;
+  --hz-overlay: rgba(0, 0, 0, 0.72);
+
+  /* Crisp dark rules */
+  --hz-border: #2e2e2e;
+  --hz-border-strong: #d8d6d0;
+  --hz-border-arena: #2c2c2c;
+
+  /* Typography */
+  --hz-text: #f5f4f0;
+  --hz-text-secondary: #a8a6a0;
+  --hz-text-muted: #76746e;
+
+  /* High-contrast light pill & Wordle forest highlight */
+  --hz-accent: #f5f4f0;
+  --hz-accent-strong: #ffffff;
+  --hz-accent-text: #121212;
+  --hz-highlight: #538d4e;
+  --hz-accent-soft: rgba(83, 141, 78, 0.18);
+  --hz-accent-ring: rgba(83, 141, 78, 0.45);
+
+  /* Semantic states */
+  --hz-success: #538d4e;
+  --hz-success-soft: rgba(83, 141, 78, 0.18);
+  --hz-danger: #ef5350;
+  --hz-danger-soft: rgba(239, 83, 80, 0.16);
+  --hz-info: #60a5fa;
+  --hz-info-soft: rgba(96, 165, 250, 0.16);
+
+  /* Printed cards stay crisp white paper */
+  --hz-card-face: #faf9f6;
+  --hz-card-face-edge: #121212;
+  --hz-card-back-base: #232323;
+  --hz-card-back-trim: #a8a6a0;
+  --hz-card-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+  --hz-card-shadow-lift: 0 8px 18px rgba(0, 0, 0, 0.6), 0 0 0 2px #538d4e;
+  --hz-sheet-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+
+  /* Suit ink on playing card face */
+  --hz-suit-spade-card: #121212;
+  --hz-suit-heart-card: #c62828;
+  --hz-suit-diamond-2c-card: #c62828;
+  --hz-suit-club-2c-card: #121212;
+  --hz-suit-diamond-4c-card: #1d4ed8;
+  --hz-suit-club-4c-card: #2e6f40;
+
+  /* Suit ink on UI surfaces */
+  --hz-suit-spade-ui: #f5f4f0;
+  --hz-suit-heart-ui: #f87171;
+  --hz-suit-diamond-2c-ui: #f87171;
+  --hz-suit-club-2c-ui: #f5f4f0;
+  --hz-suit-diamond-4c-ui: #60a5fa;
+  --hz-suit-club-4c-ui: #538d4e;
+  --hz-suit-nt-ui: #f5f4f0;
+}
+
+/* Base document styling */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--hz-bg);
+  color: var(--hz-text);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hz-table-canvas {
+  background-color: var(--hz-bg);
+  color: var(--hz-text);
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.02em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Height-responsive playing card frames so the full tabletop never scrolls vertically */
+.hz-card-xs {
+  width: 44px;
+  height: 62px;
+}
+.hz-card-sm {
+  width: 50px;
+  height: 70px;
+}
+.hz-card-md {
+  width: 58px;
+  height: 84px;
+}
+.hz-card-lg {
+  width: 72px;
+  height: 100px;
+}
+
+@media (min-width: 640px) {
+  .hz-card-sm {
+    width: 62px;
+    height: 86px;
+  }
+  .hz-card-md {
+    width: 78px;
+    height: 112px;
+  }
+  .hz-card-lg {
+    width: 88px;
+    height: 122px;
+  }
+}
+
+@media (min-width: 768px) {
+  .hz-card-md {
+    width: 86px;
+    height: 122px;
+  }
+}
+
+/* Compact smoothly on shorter laptop / split-screen viewports */
+@media (max-height: 780px) {
+  .hz-card-sm {
+    width: 52px;
+    height: 72px;
+  }
+  .hz-card-md {
+    width: 72px;
+    height: 100px;
+  }
+  .hz-card-lg {
+    width: 74px;
+    height: 102px;
+  }
+}
+
+@media (max-height: 650px) {
+  .hz-card-sm {
+    width: 44px;
+    height: 60px;
+  }
+  .hz-card-md {
+    width: 60px;
+    height: 84px;
+  }
+  .hz-card-lg {
+    width: 62px;
+    height: 86px;
+  }
+}
+
+/* Accessible focus ring utility */
+.hz-focus-ring:focus-visible {
+  outline: 2px solid var(--hz-highlight);
+  outline-offset: 2px;
+}
+
+/* Subtle custom scrollbars */
+.hz-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.hz-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hz-scroll::-webkit-scrollbar-thumb {
+  background: var(--hz-border);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
