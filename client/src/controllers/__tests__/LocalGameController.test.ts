@@ -534,4 +534,511 @@ describe('LocalGameController', () => {
 
     ctrl.dispose();
   });
+
+  it('avoids double-wait after trick pause when a bot leads the next trick', () => {
+    // South plays 1NT with default normal timings (botMoveMs: 450, trickPauseMs: 1300)
+    // W holds all Clubs, N all Hearts, E all Diamonds, S all Spades -> W wins Trick 1!
+    const ctrl = new LocalGameController({
+      mode: 'bidding',
+      level: 3,
+      seed: 515,
+      dealer: 'S',
+      animationSpeed: 'normal',
+      hands: {
+        S: fullSuit('S'),
+        N: fullSuit('H'),
+        E: fullSuit('D'),
+        W: fullSuit('C'),
+      },
+      bot: passOnlyBot,
+    });
+
+    ctrl.makeBid('1');
+    vi.advanceTimersByTime(450); // W passes
+    vi.advanceTimersByTime(450); // N passes
+    vi.advanceTimersByTime(450); // E passes
+    ctrl.chooseStrain('NT');
+
+    // Opening lead from W uses full botMoveMs (450ms)
+    vi.advanceTimersByTime(440);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
+    vi.advanceTimersByTime(10);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    expect(ctrl.getSnapshot().view.currentTrick[0]?.seat).toBe('W');
+
+    // N plays Heart, E plays Diamond (450ms), S plays Spade -> W wins Trick 1
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
+    vi.advanceTimersByTime(450);
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
+
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(4);
+
+    // Wait full trickPauseMs (1300ms): trick clears
+    vi.advanceTimersByTime(1299);
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    vi.advanceTimersByTime(1);
+    const cleared = ctrl.getSnapshot();
+    expect(cleared.isTrickPaused).toBe(false);
+    expect(cleared.view.currentTrick).toHaveLength(0);
+    expect(cleared.view.currentTurn).toBe('W');
+
+    // W must lead Trick 2 within <= 60ms (NOT stacking another 450ms botMoveMs!)
+    vi.advanceTimersByTime(60);
+    const afterLead = ctrl.getSnapshot();
+    expect(afterLead.view.currentTrick).toHaveLength(1);
+    expect(afterLead.view.currentTrick[0]?.seat).toBe('W');
+
+    // Complete Trick 2 and verify skipTrickPause also leads within <= 60ms
+    ctrl.playCard(afterLead.view.legalCards[0]!); // N
+    vi.advanceTimersByTime(450); // E
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!); // S -> W wins Trick 2
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+
+    ctrl.skipTrickPause();
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(false);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
+
+    vi.advanceTimersByTime(60);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    expect(ctrl.getSnapshot().view.currentTrick[0]?.seat).toBe('W');
+
+    ctrl.dispose();
+  });
+
+  it('uses adaptive short delays for trivial bot actions while keeping normal pacing on real decisions', () => {
+    // 1. Forced pass during bidding (legalBids.length === 1 after bid of 7)
+    const bidCtrl = new LocalGameController({
+      mode: 'bidding',
+      level: 3,
+      seed: 601,
+      dealer: 'S',
+      animationSpeed: 'normal',
+      bot: passOnlyBot,
+    });
+
+    bidCtrl.makeBid('7');
+    expect(bidCtrl.getSnapshot().view.auction).toHaveLength(1);
+
+    // Trivial forced pass should fire at ~90ms, not 450ms
+    vi.advanceTimersByTime(80);
+    expect(bidCtrl.getSnapshot().view.auction).toHaveLength(1);
+    vi.advanceTimersByTime(15); // 95ms -> W passed
+    expect(bidCtrl.getSnapshot().view.auction).toHaveLength(2);
+    vi.advanceTimersByTime(95); // N passed
+    expect(bidCtrl.getSnapshot().view.auction).toHaveLength(3);
+    vi.advanceTimersByTime(95); // E passed -> choose_strain
+    expect(bidCtrl.getSnapshot().view.phase).toBe('choose_strain');
+    bidCtrl.dispose();
+
+    // Real bidding decision (after bid of 2, legalBids.length > 1) still uses full 450ms
+    const realBidCtrl = new LocalGameController({
+      mode: 'bidding',
+      level: 3,
+      seed: 602,
+      dealer: 'S',
+      animationSpeed: 'normal',
+      bot: passOnlyBot,
+    });
+    realBidCtrl.makeBid('2');
+    vi.advanceTimersByTime(250);
+    expect(realBidCtrl.getSnapshot().view.auction).toHaveLength(1);
+    vi.advanceTimersByTime(200); // 450ms total
+    expect(realBidCtrl.getSnapshot().view.auction).toHaveLength(2);
+    realBidCtrl.dispose();
+
+    // 2. Singleton follow-suit play (legalCards.length === 1) uses ~90ms instead of 450ms
+    const diamonds = fullSuit('D');
+    const spades = fullSuit('S');
+    const hearts = fullSuit('H');
+    const clubs = fullSuit('C');
+    // W has 12 Diamonds + 1 Heart, E has 1 Diamond (2D) + 12 Clubs -> when W leads Diamond, E has 1 legal card!
+    const diamondLeadBot: BotStrategy = {
+      ...baselineBot,
+      name: 'diamond-lead-adaptive',
+      chooseCard: (view) =>
+        view.legalCards.find((c) => c.suit === 'D') ?? view.legalCards[0]!,
+    };
+    const playCtrl = new LocalGameController({
+      mode: 'quick',
+      seed: 603,
+      animationSpeed: 'normal',
+      hands: {
+        W: [...diamonds.slice(1), hearts[12]!],
+        E: [diamonds[0]!, ...clubs.slice(0, 12)],
+        N: [...hearts.slice(0, 12), clubs[12]!],
+        S: [...spades],
+      },
+      bot: diamondLeadBot,
+    });
+
+    // W opening lead is a real decision (13 cards) -> 450ms
+    vi.advanceTimersByTime(250);
+    expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(0);
+    vi.advanceTimersByTime(200);
+    expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    expect(playCtrl.getSnapshot().view.currentTrick[0]?.card.suit).toBe('D');
+
+    // N (human dummy) discards -> now E has ONLY 1 legal card (2D)
+    playCtrl.playCard(playCtrl.getSnapshot().view.legalCards[0]!);
+    expect(playCtrl.getSnapshot().view.currentTurn).toBe('E');
+
+    // E plays singleton in ~90ms, far faster than 450ms
+    vi.advanceTimersByTime(80);
+    expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(2);
+    vi.advanceTimersByTime(15); // 95ms total
+    expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(3);
+    expect(playCtrl.getSnapshot().view.currentTurn).toBe('S');
+
+    // 3. Trick 13 (1 card left): play through Trick 12 and confirm bots play Trick 13 in ~90ms
+    playCtrl.playCard(playCtrl.getSnapshot().view.legalCards[0]!); // finish Trick 1
+    let safety = 0;
+    while (
+      playCtrl.getSnapshot().view.completedTricksCount < 12 &&
+      safety < 200
+    ) {
+      safety += 1;
+      const snap = playCtrl.getSnapshot();
+      if (snap.isTrickPaused) {
+        playCtrl.skipTrickPause();
+      } else if (snap.view.canAct && snap.view.legalCards.length > 0) {
+        playCtrl.playCard(snap.view.legalCards[0]!);
+      } else {
+        vi.advanceTimersByTime(450);
+      }
+    }
+    if (playCtrl.getSnapshot().isTrickPaused) {
+      playCtrl.skipTrickPause();
+    }
+    expect(playCtrl.getSnapshot().view.completedTricksCount).toBe(12);
+    // If human leads Trick 13, play human card and confirm following bot plays within 95ms
+    if (playCtrl.getSnapshot().view.canAct) {
+      playCtrl.playCard(playCtrl.getSnapshot().view.legalCards[0]!);
+      expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(1);
+      vi.advanceTimersByTime(95);
+      expect(playCtrl.getSnapshot().view.currentTrick).toHaveLength(2);
+    }
+
+    playCtrl.dispose();
+  });
+
+  it('supports turbo speed mode timings (botMoveMs=40, trickPauseMs=180, singletonPlayMs=40, trivial=15)', () => {
+    const diamondLeadBot: BotStrategy = {
+      ...baselineBot,
+      name: 'turbo-diamond-lead',
+      chooseCard: (view) =>
+        view.legalCards.find((c) => c.suit === 'D') ?? view.legalCards[0]!,
+    };
+
+    const ctrl = new LocalGameController({
+      mode: 'quick',
+      seed: 707,
+      hands: makeSingletonDummyHands(),
+      animationSpeed: 'turbo',
+      autoPlaySingletons: true,
+      bot: diamondLeadBot,
+    });
+
+    // W opening lead uses turbo botMoveMs (40ms)
+    vi.advanceTimersByTime(35);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
+    vi.advanceTimersByTime(5); // 40ms
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    expect(ctrl.getSnapshot().view.currentTurn).toBe('N');
+
+    // N singleton auto-plays at turbo singletonPlayMs (40ms)
+    vi.advanceTimersByTime(35);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    vi.advanceTimersByTime(5); // 40ms
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(2);
+    expect(ctrl.getSnapshot().view.currentTurn).toBe('E');
+
+    // E plays in 40ms (13 cards in hand, off-suit -> real decision)
+    vi.advanceTimersByTime(40);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(3);
+    expect(ctrl.getSnapshot().view.currentTurn).toBe('S');
+
+    // S plays 4th card -> turbo trickPauseMs is 180ms
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    vi.advanceTimersByTime(175);
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    vi.advanceTimersByTime(5); // 180ms
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(false);
+
+    // Dynamic setAnimationSpeed('turbo') also applies turbo trivial delay (15ms)
+    const bidCtrl = new LocalGameController({
+      mode: 'bidding',
+      level: 3,
+      seed: 708,
+      dealer: 'S',
+      animationSpeed: 'normal',
+      bot: passOnlyBot,
+    });
+    bidCtrl.setAnimationSpeed('turbo');
+    bidCtrl.makeBid('7');
+    vi.advanceTimersByTime(15);
+    expect(bidCtrl.getSnapshot().view.auction).toHaveLength(2);
+
+    ctrl.dispose();
+    bidCtrl.dispose();
+  });
+
+  it('auto-claims remaining tricks when a bot declarer has a guaranteed claim and records score/history cleanly', () => {
+    const onHandScored = vi.fn();
+    const eastBids4SBot: BotStrategy = {
+      ...baselineBot,
+      name: 'east-4s-bot',
+      chooseBid: (view) =>
+        view.currentTurn === 'E' && view.highestBid === null ? '4S' : 'P',
+    };
+
+    // East holds all 13 Spades, West all 13 Hearts, North all 13 Diamonds, South all 13 Clubs.
+    // East declares 4S (both E & W are bots, so East stays declarer).
+    const ctrl = new LocalGameController({
+      mode: 'bidding',
+      level: 4,
+      seed: 808,
+      dealer: 'E',
+      hands: {
+        E: fullSuit('S'),
+        W: fullSuit('H'),
+        N: fullSuit('D'),
+        S: fullSuit('C'),
+      },
+      bot: eastBids4SBot,
+      timings: { botMoveMs: 50, trickPauseMs: 200 },
+      onHandScored,
+    });
+
+    // E bids 4S -> S passes -> W passes -> N passes -> 4S by East, South on opening lead!
+    vi.advanceTimersByTime(50); // E bids 4S
+    expect(ctrl.getSnapshot().view.currentTurn).toBe('S');
+    ctrl.makeBid('P'); // S passes
+    vi.advanceTimersByTime(50); // W passes
+    vi.advanceTimersByTime(50); // N passes -> playing phase, South leads
+
+    const startPlay = ctrl.getSnapshot();
+    expect(startPlay.view.phase).toBe('playing');
+    expect(startPlay.view.contract?.declarer).toBe('E');
+    expect(startPlay.view.contract?.strain).toBe('S');
+    expect(startPlay.view.currentTurn).toBe('S');
+
+    // Trick 1: S leads Club -> W (dummy, controlled by E) plays Heart -> N plays Diamond -> E ruffs Spade!
+    ctrl.playCard(startPlay.view.legalCards[0]!);
+    vi.advanceTimersByTime(50); // W
+    vi.advanceTimersByTime(50); // N
+    vi.advanceTimersByTime(50); // E ruffs and wins Trick 1
+
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    expect(ctrl.getSnapshot().view.completedTricksCount).toBe(1);
+
+    // Trick 1 pause finishes -> E is on lead between tricks with 12 trumps -> E auto-claims!
+    vi.advanceTimersByTime(200);
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(false);
+
+    vi.advanceTimersByTime(50);
+    const scored = ctrl.getSnapshot();
+    expect(scored.view.phase).toBe('scored');
+    expect(scored.view.ewTricks).toBe(13);
+    expect(scored.view.nsTricks).toBe(0);
+    expect(scored.view.completedTricks).toHaveLength(13);
+    expect(scored.view.score?.made).toBe(true);
+    expect(scored.view.score?.declarerSide).toBe('EW');
+    expect(scored.errorToast?.tone).toBe('info');
+    expect(scored.errorToast?.message).toBe(
+      'East Bot claimed the remaining 12 tricks!',
+    );
+
+    expect(scored.sessionScore.handsPlayed).toBe(1);
+    expect(scored.sessionScore.ns).toBe(0);
+    expect(scored.sessionScore.ew).toBe(scored.view.score!.ewDelta);
+    expect(scored.handHistory).toHaveLength(1);
+    expect(scored.handHistory[0]?.completedTricks).toHaveLength(13);
+    expect(onHandScored).toHaveBeenCalledTimes(1);
+    expect(onHandScored).toHaveBeenCalledWith({
+      made: false,
+      pointsDelta: -scored.view.score!.ewDelta,
+      score: scored.view.score,
+    });
+
+    // Replaying the hand must not double-count sessionScore or handHistory
+    ctrl.replayHand();
+    vi.advanceTimersByTime(50); // E bids 4S
+    ctrl.makeBid('P');
+    vi.advanceTimersByTime(50); // W passes
+    vi.advanceTimersByTime(50); // N passes
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(50);
+
+    expect(ctrl.getSnapshot().view.phase).toBe('scored');
+    expect(ctrl.getSnapshot().sessionScore.handsPlayed).toBe(1);
+    expect(ctrl.getSnapshot().handHistory).toHaveLength(1);
+    expect(onHandScored).toHaveBeenCalledTimes(1);
+
+    ctrl.dispose();
+  });
+
+  it('flushes Trick 13 stats and handHistory if setMode, dispose, nextHand, or replayHand runs during Trick 13 pause', () => {
+    const playUntilTrick13Pause = (
+      ctrl: LocalGameController,
+      botMs = 50,
+      pauseMs = 500,
+    ) => {
+      let safety = 0;
+      while (safety < 300) {
+        safety += 1;
+        const snap = ctrl.getSnapshot();
+        if (snap.isTrickPaused && snap.view.completedTricksCount === 13) {
+          return;
+        }
+        if (snap.isTrickPaused) {
+          vi.advanceTimersByTime(pauseMs);
+          continue;
+        }
+        if (snap.view.canAct && snap.view.legalCards.length > 0) {
+          ctrl.playCard(snap.view.legalCards[0]!);
+        } else {
+          vi.advanceTimersByTime(botMs);
+        }
+      }
+      throw new Error('Did not reach Trick 13 pause');
+    };
+
+    // 1. setMode during Trick 13 pause preserves score, history, and onHandScored
+    const onScoredSetMode = vi.fn();
+    const ctrlSetMode = new LocalGameController({
+      mode: 'quick',
+      seed: 12345,
+      timings: { botMoveMs: 50, trickPauseMs: 500 },
+      onHandScored: onScoredSetMode,
+    });
+    playUntilTrick13Pause(ctrlSetMode);
+    expect(ctrlSetMode.getSnapshot().isTrickPaused).toBe(true);
+    expect(onScoredSetMode).toHaveBeenCalledTimes(0);
+
+    ctrlSetMode.setMode('bidding', 4, 222);
+    expect(onScoredSetMode).toHaveBeenCalledTimes(1);
+    expect(ctrlSetMode.getSnapshot().sessionScore.handsPlayed).toBe(1);
+    expect(ctrlSetMode.getSnapshot().handHistory).toHaveLength(1);
+    expect(ctrlSetMode.getSnapshot().isTrickPaused).toBe(false);
+    ctrlSetMode.dispose();
+
+    // 2. dispose during Trick 13 pause flushes score/history/onHandScored without firing listeners
+    const onScoredDispose = vi.fn();
+    const disposeListener = vi.fn();
+    const ctrlDispose = new LocalGameController({
+      mode: 'quick',
+      seed: 12345,
+      timings: { botMoveMs: 50, trickPauseMs: 500 },
+      onHandScored: onScoredDispose,
+    });
+    playUntilTrick13Pause(ctrlDispose);
+    ctrlDispose.subscribe(disposeListener);
+    disposeListener.mockClear();
+
+    ctrlDispose.dispose();
+    expect(onScoredDispose).toHaveBeenCalledTimes(1);
+    expect(ctrlDispose.getSnapshot().sessionScore.handsPlayed).toBe(1);
+    expect(ctrlDispose.getSnapshot().handHistory).toHaveLength(1);
+    expect(disposeListener).not.toHaveBeenCalled();
+
+    // Advancing timers after dispose must not double-record
+    vi.advanceTimersByTime(2000);
+    expect(onScoredDispose).toHaveBeenCalledTimes(1);
+
+    // 3. nextHand & replayHand during Trick 13 pause flush score once and never double-count replay
+    const onScoredReplay = vi.fn();
+    const ctrlReplay = new LocalGameController({
+      mode: 'quick',
+      seed: 12345,
+      timings: { botMoveMs: 50, trickPauseMs: 500 },
+      onHandScored: onScoredReplay,
+    });
+    playUntilTrick13Pause(ctrlReplay);
+    ctrlReplay.replayHand();
+    expect(onScoredReplay).toHaveBeenCalledTimes(1);
+    expect(ctrlReplay.getSnapshot().sessionScore.handsPlayed).toBe(1);
+    expect(ctrlReplay.getSnapshot().handHistory).toHaveLength(1);
+
+    // Finish the replayed hand and call nextHand during its Trick 13 pause -> must NOT double-count!
+    playUntilTrick13Pause(ctrlReplay);
+    ctrlReplay.nextHand();
+    expect(onScoredReplay).toHaveBeenCalledTimes(1);
+    expect(ctrlReplay.getSnapshot().sessionScore.handsPlayed).toBe(1);
+    expect(ctrlReplay.getSnapshot().handHistory).toHaveLength(1);
+
+    // Finish Deal #2 and call nextHand during its Trick 13 pause -> increments to 2!
+    playUntilTrick13Pause(ctrlReplay);
+    ctrlReplay.nextHand();
+    expect(onScoredReplay).toHaveBeenCalledTimes(2);
+    expect(ctrlReplay.getSnapshot().sessionScore.handsPlayed).toBe(2);
+    expect(ctrlReplay.getSnapshot().handHistory).toHaveLength(2);
+    ctrlReplay.dispose();
+  });
+
+  it('restarts or clears active errorToast cleanly across pause() -> resume() cycles', () => {
+    const ctrl = new LocalGameController({
+      mode: 'bidding',
+      level: 1,
+      seed: 77,
+      dealer: 'S',
+      bot: passOnlyBot,
+      timings: { botMoveMs: 50, trickPauseMs: 200 },
+    });
+
+    // Trigger 4-pass redeal info toast (default 3200ms TTL)
+    ctrl.makeBid('P');
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    expect(ctrl.getSnapshot().errorToast?.message).toContain('dealing hand #2');
+
+    // 1. Short pause -> resume before TTL: toast resumes and auto-dismisses at original TTL
+    vi.advanceTimersByTime(1000);
+    ctrl.pause();
+    vi.advanceTimersByTime(500); // 1500ms elapsed total; still paused so toast stays paused
+    expect(ctrl.getSnapshot().errorToast).not.toBeNull();
+
+    ctrl.resume();
+    expect(ctrl.getSnapshot().errorToast).not.toBeNull();
+    vi.advanceTimersByTime(1699); // 3199ms total -> still visible
+    expect(ctrl.getSnapshot().errorToast).not.toBeNull();
+    vi.advanceTimersByTime(1); // 3200ms total -> dismissed cleanly!
+    expect(ctrl.getSnapshot().errorToast).toBeNull();
+
+    // 2. Long pause exceeding TTL -> resume clears expired toast immediately and notifies listeners
+    const ctrl2 = new LocalGameController({
+      mode: 'bidding',
+      level: 1,
+      seed: 78,
+      dealer: 'S',
+      bot: passOnlyBot,
+      timings: { botMoveMs: 50, trickPauseMs: 200 },
+    });
+    ctrl2.makeBid('P');
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    expect(ctrl2.getSnapshot().errorToast).not.toBeNull();
+
+    const listener = vi.fn();
+    ctrl2.subscribe(listener);
+
+    ctrl2.pause();
+    vi.advanceTimersByTime(5000); // Well past 3200ms TTL while paused
+    expect(ctrl2.getSnapshot().errorToast).not.toBeNull(); // Did not fire while paused
+
+    listener.mockClear();
+    ctrl2.resume();
+    expect(ctrl2.getSnapshot().errorToast).toBeNull();
+    expect(listener).toHaveBeenCalled();
+
+    ctrl.dispose();
+    ctrl2.dispose();
+  });
 });

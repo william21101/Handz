@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -12,6 +12,8 @@ import {
   RemoteRoomController,
   remoteRoomController,
 } from '../RemoteRoomController';
+import { TopBarHud } from '../../components/table/TopBarHud';
+import { DEFAULT_UI_PREFERENCES } from '../../components/table/tableUtils';
 import { RoomTablePage } from '../../pages/TablePage';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -184,7 +186,10 @@ describe('RemoteRoomController terminal join errors', () => {
     vi.useFakeTimers();
     FakeWebSocket.instances = [];
     window.sessionStorage.clear();
-    useAppStore.setState({ sessionTokens: {} });
+    useAppStore.setState({
+      sessionTokens: {},
+      prefs: { ...DEFAULT_UI_PREFERENCES },
+    });
     globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
   });
 
@@ -807,5 +812,443 @@ describe('RemoteRoomController terminal join errors', () => {
 
     expect(screen.getByTestId('kicked-notice')).toBeTruthy();
     expect(screen.queryByTestId('invite-name-prompt')).toBeNull();
+  });
+
+  it('uses short trick pauseMs (160ms) in turbo speed mode and cycles Normal -> Fast -> Turbo -> Normal in TopBarHud', () => {
+    useAppStore.getState().updatePrefs({ animationSpeed: 'turbo' });
+
+    const ctrl = createController();
+    ctrl.enterRoom('TRB001', 'Alice');
+
+    const ws = FakeWebSocket.instances[0]!;
+    ws.simulateOpen();
+    ws.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-1',
+      sessionToken: 'turbo-token-123456',
+      roomCode: 'TRB001',
+    });
+    ws.simulateMessage({
+      type: 'ROOM_STATE',
+      room: makeRoomSnapshot('TRB001'),
+    });
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({ completedTricksCount: 0, seed: null }),
+    });
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        completedTricksCount: 1,
+        seed: null,
+        lastTrick: makeCompletedTrick(0),
+      }),
+    });
+
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    vi.advanceTimersByTime(150);
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    vi.advanceTimersByTime(10); // 160ms total
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(false);
+
+    // Verify TopBarHud cycles Normal -> Fast -> Turbo -> Normal
+    const onChangePrefs = vi.fn();
+    const view = makeGameView();
+    const { rerender } = render(
+      createElement(TopBarHud, {
+        view,
+        prefs: { ...DEFAULT_UI_PREFERENCES, animationSpeed: 'normal' },
+        onChangePrefs,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table settings' }));
+    const speedBtn = screen.getByTestId('speed-toggle-btn');
+    expect(speedBtn.textContent).toContain('Normal');
+
+    fireEvent.click(speedBtn);
+    expect(onChangePrefs).toHaveBeenLastCalledWith({ animationSpeed: 'fast' });
+
+    rerender(
+      createElement(TopBarHud, {
+        view,
+        prefs: { ...DEFAULT_UI_PREFERENCES, animationSpeed: 'fast' },
+        onChangePrefs,
+      }),
+    );
+    expect(screen.getByTestId('speed-toggle-btn').textContent).toContain('Fast');
+
+    fireEvent.click(screen.getByTestId('speed-toggle-btn'));
+    expect(onChangePrefs).toHaveBeenLastCalledWith({ animationSpeed: 'turbo' });
+
+    rerender(
+      createElement(TopBarHud, {
+        view,
+        prefs: { ...DEFAULT_UI_PREFERENCES, animationSpeed: 'turbo' },
+        onChangePrefs,
+      }),
+    );
+    expect(screen.getByTestId('speed-toggle-btn').textContent).toContain('Turbo');
+
+    fireEvent.click(screen.getByTestId('speed-toggle-btn'));
+    expect(onChangePrefs).toHaveBeenLastCalledWith({ animationSpeed: 'normal' });
+  });
+
+  it('re-sends JOIN_ROOM on reconnect when WS drops before SESSION_READY (both fresh join and stale-token fallback)', () => {
+    // 1. Fresh enterRoom without saved session token
+    const ctrl = createController();
+    ctrl.enterRoom('DROP01', 'Alice');
+
+    const ws1 = FakeWebSocket.instances[0]!;
+    ws1.simulateOpen();
+    expect(ws1.sent).toHaveLength(1);
+    expect(JSON.parse(ws1.sent[0]!)).toEqual({
+      type: 'JOIN_ROOM',
+      roomCode: 'DROP01',
+      nickname: 'Alice',
+    });
+
+    // Socket drops before SESSION_READY arrives
+    ws1.simulateClose();
+    expect(ctrl.getSnapshot().connectionStatus).toBe('reconnecting');
+    expect(ctrl.getSnapshot().isJoining).toBe(true);
+
+    vi.advanceTimersByTime(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws2 = FakeWebSocket.instances[1]!;
+    ws2.simulateOpen();
+
+    // Must automatically re-send JOIN_ROOM on ws2!
+    expect(ws2.sent).toHaveLength(1);
+    expect(JSON.parse(ws2.sent[0]!)).toEqual({
+      type: 'JOIN_ROOM',
+      roomCode: 'DROP01',
+      nickname: 'Alice',
+    });
+
+    // Confirm SESSION_READY + ROOM_STATE completes join and clears pending bootstrap
+    ws2.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-1',
+      sessionToken: 'fresh-token-1234',
+      roomCode: 'DROP01',
+    });
+    ws2.simulateMessage({
+      type: 'ROOM_STATE',
+      room: makeRoomSnapshot('DROP01'),
+    });
+    expect(ctrl.getSnapshot().isJoining).toBe(false);
+    expect(ctrl.getSnapshot().room?.code).toBe('DROP01');
+
+    // Subsequent disconnect now uses RECONNECT_ROOM (not stale JOIN_ROOM)
+    ws2.simulateClose();
+    vi.advanceTimersByTime(500);
+    const ws3 = FakeWebSocket.instances[2]!;
+    ws3.simulateOpen();
+    expect(ws3.sent).toHaveLength(1);
+    expect(JSON.parse(ws3.sent[0]!)).toEqual({
+      type: 'RECONNECT_ROOM',
+      roomCode: 'DROP01',
+      sessionToken: 'fresh-token-1234',
+    });
+
+    // 2. Stale-token fallback to JOIN_ROOM dropped before SESSION_READY
+    useAppStore.getState().setSessionToken('DROP02', 'stale-token-9999');
+    const ctrl2 = createController();
+    ctrl2.enterRoom('DROP02', 'Bob');
+    const wsA = FakeWebSocket.instances[3]!;
+    wsA.simulateOpen();
+    expect(JSON.parse(wsA.sent[0]!)).toEqual({
+      type: 'RECONNECT_ROOM',
+      roomCode: 'DROP02',
+      sessionToken: 'stale-token-9999',
+    });
+
+    // Server rejects stale token -> fallback sends JOIN_ROOM
+    wsA.simulateMessage({
+      type: 'ERROR',
+      code: 'INVALID_SESSION',
+      message: 'Session expired.',
+    });
+    expect(wsA.sent).toHaveLength(2);
+    expect(JSON.parse(wsA.sent[1]!)).toEqual({
+      type: 'JOIN_ROOM',
+      roomCode: 'DROP02',
+      nickname: 'Bob',
+    });
+
+    // Drop before SESSION_READY -> reconnect re-sends JOIN_ROOM
+    wsA.simulateClose();
+    vi.advanceTimersByTime(500);
+    const wsB = FakeWebSocket.instances[4]!;
+    wsB.simulateOpen();
+    expect(wsB.sent).toHaveLength(1);
+    expect(JSON.parse(wsB.sent[0]!)).toEqual({
+      type: 'JOIN_ROOM',
+      roomCode: 'DROP02',
+      nickname: 'Bob',
+    });
+
+    wsB.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-2',
+      sessionToken: 'bob-token-5678',
+      roomCode: 'DROP02',
+    });
+    expect(ctrl2.getSnapshot().isJoining).toBe(false);
+    expect(ctrl2.getSnapshot().roomError).toBeNull();
+  });
+
+  it('surfaces JOIN_TIMEOUT roomError and stops reconnect loops if SESSION_READY never arrives', () => {
+    const ctrl = createController();
+    ctrl.enterRoom('HANG01', 'Alice');
+
+    const ws1 = FakeWebSocket.instances[0]!;
+    ws1.simulateOpen();
+    expect(ctrl.getSnapshot().isJoining).toBe(true);
+
+    // Drop once and let ws2 reconnect, still with no SESSION_READY response
+    ws1.simulateClose();
+    vi.advanceTimersByTime(500);
+    const ws2 = FakeWebSocket.instances[1]!;
+    ws2.simulateOpen();
+    expect(ws2.sent).toHaveLength(1);
+
+    // Advance past 10s join timeout
+    vi.advanceTimersByTime(10_000);
+
+    const snap = ctrl.getSnapshot();
+    expect(snap.isJoining).toBe(false);
+    expect(snap.room).toBeNull();
+    expect(snap.roomError?.code).toBe('JOIN_TIMEOUT');
+    expect(ctrl.isAttachedToRoom('HANG01')).toBe(false);
+
+    // Closing ws2 afterwards must NOT restart reconnect loops
+    const instancesBeforeClose = FakeWebSocket.instances.length;
+    ws2.simulateClose();
+    expect(ctrl.getSnapshot().connectionStatus).toBe('disconnected');
+    vi.advanceTimersByTime(15_000);
+    expect(FakeWebSocket.instances).toHaveLength(instancesBeforeClose);
+  });
+
+  it('clears pausedTrick immediately on Quick Play REPLAY_HAND when completedTricksCount decreases', () => {
+    const ctrl = createController();
+    ctrl.enterRoom('QPLY01', 'Alice');
+
+    const ws = FakeWebSocket.instances[0]!;
+    ws.simulateOpen();
+    ws.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-1',
+      sessionToken: 'qply-token-1234',
+      roomCode: 'QPLY01',
+    });
+    ws.simulateMessage({
+      type: 'ROOM_STATE',
+      room: makeRoomSnapshot('QPLY01'),
+    });
+
+    // Mid-hand Trick 1 completes -> enters pausedTrick
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'playing',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: null,
+        completedTricksCount: 0,
+        currentTrick: [{ seat: 'W', card: { suit: 'S', rank: 2 } }],
+      }),
+    });
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'playing',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: null,
+        completedTricksCount: 1,
+        currentTrick: [],
+        lastTrick: makeCompletedTrick(0),
+      }),
+    });
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+    expect(ctrl.getSnapshot().view?.currentTrick).toHaveLength(4);
+    expect(ctrl.getSnapshot().view?.canAct).toBe(false);
+
+    // Host triggers Quick Play REPLAY_HAND during active trick pause:
+    // same dealNumber & dealer, seed: null, phase: 'playing', completedTricksCount: 0
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'playing',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: null,
+        completedTricksCount: 0,
+        currentTrick: [],
+        lastTrick: null,
+        canAct: true,
+        legalCards: [{ suit: 'S', rank: 14 }],
+      }),
+    });
+
+    const afterMidReplay = ctrl.getSnapshot();
+    expect(afterMidReplay.isTrickPaused).toBe(false);
+    expect(afterMidReplay.view?.completedTricksCount).toBe(0);
+    expect(afterMidReplay.view?.currentTrick).toHaveLength(0);
+    expect(afterMidReplay.view?.canAct).toBe(true);
+
+    // Also verify Quick Play REPLAY_HAND during Trick 13 pause (scored -> playing, completedTricksCount 13 -> 0)
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'playing',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: null,
+        completedTricksCount: 12,
+        currentTrick: [{ seat: 'W', card: { suit: 'S', rank: 2 } }],
+      }),
+    });
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'scored',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: 7777,
+        completedTricksCount: 13,
+        currentTrick: [],
+        lastTrick: makeCompletedTrick(12),
+        completedTricks: [makeCompletedTrick(12)],
+        score: makeHandScore(),
+        allHands: { N: [], E: [], S: [], W: [] },
+      }),
+    });
+    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'quick',
+        phase: 'playing',
+        dealNumber: 1,
+        dealer: 'N',
+        seed: null,
+        completedTricksCount: 0,
+        currentTrick: [],
+        lastTrick: null,
+        canAct: true,
+      }),
+    });
+    const afterT13Replay = ctrl.getSnapshot();
+    expect(afterT13Replay.isTrickPaused).toBe(false);
+    expect(afterT13Replay.view?.currentTrick).toHaveLength(0);
+    expect(afterT13Replay.view?.canAct).toBe(true);
+  });
+
+  it('clears pausedTrick and stale room/view/chat state across createRoom, enterRoom, joinRoom, and reconnectRoom switches', () => {
+    const ctrl = createController();
+
+    const populateRoomA = (ws: FakeWebSocket) => {
+      ws.simulateMessage({
+        type: 'SESSION_READY',
+        playerId: 'player-1',
+        sessionToken: 'rooma-token-1234',
+        roomCode: 'ROOMA1',
+      });
+      ws.simulateMessage({
+        type: 'ROOM_STATE',
+        room: makeRoomSnapshot('ROOMA1'),
+      });
+      ws.simulateMessage({
+        type: 'CHAT_MESSAGE',
+        message: {
+          id: 'chat-a1',
+          roomCode: 'ROOMA1',
+          senderId: 'player-2',
+          senderNickname: 'Bob',
+          senderSeat: 'E',
+          kind: 'text',
+          text: 'Hello from Room A',
+          timestamp: 1700000001000,
+        },
+      });
+      ws.simulateMessage({
+        type: 'GAME_VIEW',
+        view: makeGameView({ completedTricksCount: 0, seed: null }),
+      });
+      ws.simulateMessage({
+        type: 'GAME_VIEW',
+        view: makeGameView({
+          completedTricksCount: 1,
+          seed: null,
+          lastTrick: makeCompletedTrick(0),
+        }),
+      });
+      expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
+      expect(ctrl.getSnapshot().chatMessages).toHaveLength(1);
+      expect(ctrl.getSnapshot().unreadChatCount).toBe(1);
+      expect(ctrl.getSnapshot().room?.code).toBe('ROOMA1');
+      expect(ctrl.getSnapshot().view).not.toBeNull();
+    };
+
+    // 1. Switching via joinRoom clears room, view, chat, unread, and pausedTrick
+    ctrl.enterRoom('ROOMA1', 'Alice');
+    const ws = FakeWebSocket.instances[0]!;
+    ws.simulateOpen();
+    populateRoomA(ws);
+
+    ctrl.joinRoom('ROOMB1', 'Alice');
+    const afterJoinSwitch = ctrl.getSnapshot();
+    expect(afterJoinSwitch.room).toBeNull();
+    expect(afterJoinSwitch.view).toBeNull();
+    expect(afterJoinSwitch.chatMessages).toHaveLength(0);
+    expect(afterJoinSwitch.unreadChatCount).toBe(0);
+    expect(afterJoinSwitch.isTrickPaused).toBe(false);
+
+    // 2. Switching via reconnectRoom clears room, view, chat, unread, and pausedTrick
+    populateRoomA(ws);
+    ctrl.reconnectRoom('ROOMC1', 'roomc-token-5678');
+    const afterReconnectSwitch = ctrl.getSnapshot();
+    expect(afterReconnectSwitch.room).toBeNull();
+    expect(afterReconnectSwitch.view).toBeNull();
+    expect(afterReconnectSwitch.chatMessages).toHaveLength(0);
+    expect(afterReconnectSwitch.unreadChatCount).toBe(0);
+    expect(afterReconnectSwitch.isTrickPaused).toBe(false);
+
+    // 3. Switching via enterRoom clears pausedTrick (and room/view/chat)
+    populateRoomA(ws);
+    ctrl.enterRoom('ROOMD1', 'Alice');
+    const afterEnterSwitch = ctrl.getSnapshot();
+    expect(afterEnterSwitch.room).toBeNull();
+    expect(afterEnterSwitch.view).toBeNull();
+    expect(afterEnterSwitch.chatMessages).toHaveLength(0);
+    expect(afterEnterSwitch.isTrickPaused).toBe(false);
+
+    // 4. Calling createRoom clears pausedTrick immediately
+    populateRoomA(ws);
+    const createPromise = ctrl.createRoom('Alice', 'quick', 'private');
+    const afterCreate = ctrl.getSnapshot();
+    expect(afterCreate.room).toBeNull();
+    expect(afterCreate.view).toBeNull();
+    expect(afterCreate.chatMessages).toHaveLength(0);
+    expect(afterCreate.isTrickPaused).toBe(false);
+
+    ws.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-1',
+      sessionToken: 'new-room-token',
+      roomCode: 'NEW001',
+    });
+    return createPromise.then((code) => {
+      expect(code).toBe('NEW001');
+    });
   });
 });

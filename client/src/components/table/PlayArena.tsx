@@ -30,11 +30,18 @@ const ENTRANCE_OFFSET: Record<RelativeSlot, { x: number; y: number }> = {
   right: { x: 38, y: 0 },
 };
 
-const SLOT_POSITION_CLASS: Record<RelativeSlot, string> = {
-  top: 'col-start-2 row-start-1 justify-self-center self-start',
-  left: 'col-start-1 row-start-2 justify-self-start self-center',
-  right: 'col-start-3 row-start-2 justify-self-end self-center',
-  bottom: 'col-start-2 row-start-3 justify-self-center self-end',
+const SLOT_GRID_CLASS: Record<RelativeSlot, string> = {
+  top: 'col-start-2 row-start-1',
+  left: 'col-start-1 row-start-2',
+  right: 'col-start-3 row-start-2',
+  bottom: 'col-start-2 row-start-3',
+};
+
+const SLOT_FLEX_ALIGN_CLASS: Record<RelativeSlot, string> = {
+  top: 'items-start justify-center',
+  left: 'items-center justify-start',
+  right: 'items-center justify-end',
+  bottom: 'items-end justify-center',
 };
 
 /**
@@ -87,7 +94,7 @@ export function PlayArena({
           : undefined
       }
       aria-label={canSkip ? 'Trick complete — click to continue' : 'Current trick arena'}
-      className={`hz-play-arena relative mx-auto flex h-full max-h-[268px] min-h-[124px] w-full max-w-[310px] items-center justify-center rounded-2xl border border-[var(--hz-border-arena)] bg-[var(--hz-arena)] p-2 sm:max-w-[390px] sm:p-3 ${
+      className={`hz-play-arena relative mx-auto flex h-full max-h-[268px] min-h-[112px] w-full max-w-[310px] items-center justify-center overflow-hidden rounded-2xl border border-[var(--hz-border-arena)] bg-[var(--hz-arena)] p-2 sm:min-h-[124px] sm:max-w-[390px] sm:p-3 ${
         canSkip ? 'cursor-pointer' : ''
       } hz-focus-ring`}
     >
@@ -104,10 +111,23 @@ export function PlayArena({
               key={slot}
               data-arena-slot={slot}
               data-seat={seat}
-              className={`relative flex items-center justify-center ${SLOT_POSITION_CLASS[slot]}`}
+              className={`relative flex h-full w-full ${SLOT_GRID_CLASS[slot]} ${SLOT_FLEX_ALIGN_CLASS[slot]}`}
             >
-              <AnimatePresence mode="popLayout">
-                {play ? (
+              <span
+                aria-hidden="true"
+                className={`font-mono text-[11px] font-semibold transition-opacity ${
+                  play
+                    ? 'opacity-0'
+                    : isExpectedNext
+                      ? 'text-[var(--hz-highlight)] opacity-100'
+                      : 'text-[var(--hz-text-muted)]/45 opacity-100'
+                }`}
+              >
+                {seat}
+              </span>
+
+              <AnimatePresence mode="sync">
+                {play && (
                   <motion.div
                     key={cardKey(play.card)}
                     initial={{ opacity: 0, x: offset.x, y: offset.y, scale: 0.94 }}
@@ -115,37 +135,38 @@ export function PlayArena({
                     exit={{ opacity: 0, scale: 0.9 }}
                     transition={{
                       type: 'spring',
-                      stiffness: animationSpeed === 'fast' ? 540 : 380,
-                      damping: animationSpeed === 'fast' ? 34 : 28,
+                      stiffness:
+                        animationSpeed === 'turbo'
+                          ? 760
+                          : animationSpeed === 'fast'
+                            ? 540
+                            : 380,
+                      damping:
+                        animationSpeed === 'turbo'
+                          ? 42
+                          : animationSpeed === 'fast'
+                            ? 34
+                            : 28,
                     }}
-                    className="relative"
+                    className={`pointer-events-none absolute inset-0 flex ${SLOT_FLEX_ALIGN_CLASS[slot]}`}
                   >
-                    <PlayingCard
-                      card={play.card}
-                      size="arena"
-                      fourColorDeck={fourColorDeck}
-                      highlighted={isWinner}
-                      isTrump={trumpSuit !== null && play.card.suit === trumpSuit}
-                      interactive={false}
-                      ariaLabel={`${SEAT_FULL_NAMES[seat]} played ${formatCardAriaLabel(play.card)}`}
-                    />
-                    {isWinner && currentTrick.length === 4 && (
-                      <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-[var(--hz-highlight)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                        Won
-                      </span>
-                    )}
+                    <div className="pointer-events-auto relative">
+                      <PlayingCard
+                        card={play.card}
+                        size="arena"
+                        fourColorDeck={fourColorDeck}
+                        highlighted={isWinner}
+                        isTrump={trumpSuit !== null && play.card.suit === trumpSuit}
+                        interactive={false}
+                        ariaLabel={`${SEAT_FULL_NAMES[seat]} played ${formatCardAriaLabel(play.card)}`}
+                      />
+                      {isWinner && currentTrick.length === 4 && (
+                        <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-[var(--hz-highlight)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                          Won
+                        </span>
+                      )}
+                    </div>
                   </motion.div>
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className={`font-mono text-[11px] font-semibold transition-colors ${
-                      isExpectedNext
-                        ? 'text-[var(--hz-highlight)]'
-                        : 'text-[var(--hz-text-muted)]/45'
-                    }`}
-                  >
-                    {seat}
-                  </span>
                 )}
               </AnimatePresence>
             </div>

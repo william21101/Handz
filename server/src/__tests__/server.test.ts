@@ -151,6 +151,16 @@ class TestWsClient {
     return out;
   }
 
+  countType(type: ServerMessage['type']): number {
+    let count = 0;
+    for (const msg of this.messages) {
+      if (msg.type === type) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   async close(): Promise<void> {
     if (
       this.ws.readyState === WebSocket.CLOSED ||
@@ -3394,5 +3404,807 @@ describe('Handz Multiplayer Server', () => {
         process.env.ALLOWED_ORIGIN = prevAllowedOrigin;
       }
     }
+  });
+
+  // ==========================================================================
+  // 29. Adaptive Bot Delays (Fast Forced/Trivial Moves vs Normal Decisions)
+  // ==========================================================================
+  it('uses adaptive short delays for trivial forced bot moves while keeping botMoveDelayMs on real decisions', async () => {
+    const { info } = await bootServer({
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 360,
+      trickCompleteDelayMs: 400,
+    });
+
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'PaceHost',
+      mode: 'bidding',
+      level: 3,
+      visibility: 'private',
+    });
+    await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    host.send({ type: 'START_GAME' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+
+    // Bid 7 -> W, N, E each have ONLY ['P'] legal (3 trivial forced passes at ~100ms each)
+    const trivialStart = Date.now();
+    host.send({ type: 'MAKE_BID', bid: '7' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain' && m.view.currentTurn === 'S',
+      3000,
+    );
+    const trivialElapsedMs = Date.now() - trivialStart;
+    // 3x normal 360ms would take >= 1080ms; adaptive ~100ms finishes well under 750ms
+    expect(trivialElapsedMs).toBeLessThan(750);
+
+    // Start next hand and place a non-trivial bid (1) -> W has 7 legal bids (real decision: 360ms)
+    host.send({ type: 'NEXT_HAND' });
+    // Dealer rotates to W on Deal #2 (real decision: 8 legal bids)
+    const realDecisionStart = Date.now();
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 2 &&
+        m.view.phase === 'bidding' &&
+        m.view.auction.length === 1,
+      3000,
+    );
+    const realDecisionElapsedMs = Date.now() - realDecisionStart;
+    // Must respect full botMoveDelayMs (360ms), not the 100ms trivial shortcut
+    expect(realDecisionElapsedMs).toBeGreaterThanOrEqual(280);
+  });
+
+  // ==========================================================================
+  // 30. Bot Declarer Auto-Claim With System Chat & Clean Session Scoring
+  // ==========================================================================
+  it('auto-claims remaining tricks when a bot declarer has a guaranteed claim and records sessionScore cleanly', async () => {
+    const east4SBot: BotStrategy = {
+      ...baselineBot,
+      name: 'east-4s-server-bot',
+      chooseBid: (view) =>
+        view.currentTurn === 'E' && view.highestBid === null ? '4S' : 'P',
+    };
+
+    const laydownEastHands = (): Record<Seat, Card[]> => ({
+      E: RANKS.map((rank) => ({ suit: 'S', rank })),
+      W: RANKS.map((rank) => ({ suit: 'H', rank })),
+      N: RANKS.map((rank) => ({ suit: 'D', rank })),
+      S: RANKS.map((rank) => ({ suit: 'C', rank })),
+    });
+
+    const { info } = await bootServer({
+      botStrategy: east4SBot,
+      botMoveDelayMs: 5,
+      trickCompleteDelayMs: 10,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: laydownEastHands(),
+        }),
+    });
+
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SouthDefender',
+      mode: 'bidding',
+      level: 4,
+      visibility: 'private',
+    });
+    await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    // Start game (Host at S, bots at W/N/E; dealer S)
+    host.send({ type: 'START_GAME' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+
+    // S passes -> W passes -> N passes -> E bids 4S -> S passes -> W passes -> N passes -> 4S by East!
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.highestBid?.seat === 'E',
+    );
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+
+    // South is on opening lead against East Bot's 4S contract
+    const openingLeadView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.currentTurn === 'S' &&
+        m.view.contract?.declarer === 'E',
+    );
+    expect(openingLeadView.view.contract?.strain).toBe('S');
+
+    // S leads Club -> W discards Heart -> N discards Diamond -> E ruffs Spade & wins Trick 1
+    // Between Trick 1 and Trick 2, East Bot has 12 trumps -> auto-claims remaining 12 tricks!
+    host.send({ type: 'PLAY_CARD', card: openingLeadView.view.legalCards[0]! });
+
+    const scoredView = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'scored',
+      3000,
+    );
+    expect(scoredView.view.completedTricksCount).toBe(13);
+    expect(scoredView.view.ewTricks).toBe(13);
+    expect(scoredView.view.nsTricks).toBe(0);
+    expect(scoredView.view.score?.made).toBe(true);
+    expect(scoredView.view.score?.declarerSide).toBe('EW');
+
+    const claimChat = await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text === 'East Bot claimed the remaining 12 tricks!',
+    );
+    expect(claimChat.message.kind).toBe('system');
+
+    const scoredChat = await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text.startsWith('Hand scored:'),
+    );
+    expect(scoredChat.message.text).toContain('4♠');
+
+    const ewPoints = scoredView.view.score!.ewDelta;
+    expect(ewPoints).toBeGreaterThan(0);
+    expect(host.latestRoomState()?.sessionScore).toEqual({
+      ns: 0,
+      ew: ewPoints,
+      handsPlayed: 1,
+    });
+
+    // Replaying the hand auto-claims again without double-counting sessionScore
+    host.send({ type: 'REPLAY_HAND' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.auction.length === 0,
+    );
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.highestBid?.seat === 'E',
+    );
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+    const replayLeadView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.currentTurn === 'S' &&
+        m.view.completedTricksCount === 0,
+    );
+    host.send({ type: 'PLAY_CARD', card: replayLeadView.view.legalCards[0]! });
+
+    await host.waitForType('GAME_VIEW', (m) => m.view.phase === 'scored', 3000);
+    expect(host.latestRoomState()?.sessionScore).toEqual({
+      ns: 0,
+      ew: ewPoints,
+      handsPlayed: 1,
+    });
+  });
+
+  // ==========================================================================
+  // 31. Passed-Out Redeal After REPLAY_HAND Resets isReplayHand for sessionScore
+  // ==========================================================================
+  it('resets isReplayHand on passed-out redeals after REPLAY_HAND (both bot and human 4th pass) so new deals count in sessionScore', async () => {
+    const { info } = await bootServer({
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 1,
+      trickCompleteDelayMs: 1,
+      rateLimit: { wsMessageMax: 200 },
+    });
+
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'RedealHost',
+      mode: 'bidding',
+      level: 1,
+      visibility: 'private',
+    });
+    await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    const playHandToScored = async (expectedDeal: number): Promise<SanitizedGameView> => {
+      // Wait for bidding turn at S and bid 1 -> bots pass -> choose_strain -> pick NT
+      let latest = host.latestGameView();
+      if (!latest || latest.dealNumber !== expectedDeal || latest.phase !== 'bidding' || latest.currentTurn !== 'S') {
+        latest = (
+          await host.waitForType(
+            'GAME_VIEW',
+            (m) =>
+              m.view.dealNumber === expectedDeal &&
+              m.view.phase === 'bidding' &&
+              m.view.currentTurn === 'S',
+          )
+        ).view;
+      }
+      host.send({ type: 'MAKE_BID', bid: '1' });
+      await host.waitForType(
+        'GAME_VIEW',
+        (m) =>
+          m.view.dealNumber === expectedDeal &&
+          m.view.phase === 'choose_strain' &&
+          m.view.currentTurn === 'S',
+      );
+      host.send({ type: 'CHOOSE_STRAIN', strain: 'NT' });
+
+      // Play all cards whenever it is South's (or dummy North's) turn until scored
+      while (true) {
+        const msg = await host.waitForType(
+          'GAME_VIEW',
+          (m) =>
+            m.view.dealNumber === expectedDeal &&
+            (m.view.phase === 'scored' ||
+              (m.view.phase === 'playing' &&
+                m.view.canAct &&
+                m.view.legalCards.length > 0)),
+          5000,
+        );
+        if (msg.view.phase === 'scored') {
+          return msg.view;
+        }
+        host.send({ type: 'PLAY_CARD', card: msg.view.legalCards[0]! });
+      }
+    };
+
+    // Deal #1 (dealer S): score normally -> handsPlayed = 1
+    host.send({ type: 'START_GAME' });
+    const scored1 = await playHandToScored(1);
+    const s1 = scored1.score!;
+    expect(host.latestRoomState()?.sessionScore).toEqual({
+      ns: s1.nsDelta,
+      ew: s1.ewDelta,
+      handsPlayed: 1,
+    });
+
+    // REPLAY_HAND Deal #1 (dealer S) -> S passes, then W/N/E bots pass -> bot (E) triggers redeal to Deal #2!
+    host.send({ type: 'REPLAY_HAND' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.auction.length === 0,
+    );
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+
+    const redealt2 = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 2 &&
+        m.view.dealer === 'W' &&
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S',
+    );
+    expect(redealt2.view.dealNumber).toBe(2);
+
+    // Score brand-new Deal #2 -> MUST increment handsPlayed to 2 and add Deal #2's score!
+    const scored2 = await playHandToScored(2);
+    const s2 = scored2.score!;
+    expect(host.latestRoomState()?.sessionScore).toEqual({
+      ns: s1.nsDelta + s2.nsDelta,
+      ew: s1.ewDelta + s2.ewDelta,
+      handsPlayed: 2,
+    });
+
+    // REPLAY_HAND Deal #2 (dealer W) -> W/N/E bots pass -> human S places 4th pass -> triggers redeal to Deal #3!
+    host.send({ type: 'REPLAY_HAND' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 2 &&
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.auction.length === 3,
+    );
+    host.send({ type: 'MAKE_BID', bid: 'P' });
+
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 3 &&
+        m.view.dealer === 'N' &&
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S',
+    );
+
+    // Score brand-new Deal #3 -> MUST increment handsPlayed to 3 and add Deal #3's score!
+    const scored3 = await playHandToScored(3);
+    const s3 = scored3.score!;
+    expect(host.latestRoomState()?.sessionScore).toEqual({
+      ns: s1.nsDelta + s2.nsDelta + s3.nsDelta,
+      ew: s1.ewDelta + s2.ewDelta + s3.ewDelta,
+      handsPlayed: 3,
+    });
+  });
+
+  // ==========================================================================
+  // 32. No Redundant GAME_VIEW or Timer Clobber on Spectator Leave/Kick, No-Op Bot Toggle, or Unauthorized Claim/Strain
+  // ==========================================================================
+  it('does not broadcast redundant GAME_VIEW or clobber trickCompleteDelayMs/botTimer on spectator leave/kick, no-op SET_SEAT_BOT, or unauthorized CLAIM_TRICKS/CHOOSE_STRAIN', async () => {
+    // W holds all Clubs, S all Spades, N all Hearts, E all Diamonds.
+    // In 1NT by S (or Quick Play? No: Level 3 1NT by S), W leads Club and wins Trick 1!
+    const trick1WestWinsHands = (): Record<Seat, Card[]> => ({
+      S: RANKS.map((rank) => ({ suit: 'S', rank })),
+      N: RANKS.map((rank) => ({ suit: 'H', rank })),
+      E: RANKS.map((rank) => ({ suit: 'D', rank })),
+      W: RANKS.map((rank) => ({ suit: 'C', rank })),
+    });
+
+    const { info } = await bootServer({
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 30,
+      trickCompleteDelayMs: 420,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: trick1WestWinsHands(),
+        }),
+    });
+
+    const host = await connectClient(info.wsUrl);
+    const east = await connectClient(info.wsUrl);
+    const spec1 = await connectClient(info.wsUrl);
+    const spec2 = await connectClient(info.wsUrl);
+
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'TimerHost',
+      mode: 'bidding',
+      level: 3,
+      visibility: 'private',
+    });
+    const hostSess = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    east.send({ type: 'JOIN_ROOM', roomCode: hostSess.roomCode, nickname: 'EastHuman' });
+    await east.waitForType('SESSION_READY');
+    await east.waitForType('ROOM_STATE');
+    east.send({ type: 'TAKE_SEAT', seat: 'E' });
+    await east.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'E');
+
+    spec1.send({ type: 'JOIN_ROOM', roomCode: hostSess.roomCode, nickname: 'SpecOne' });
+    await spec1.waitForType('SESSION_READY');
+    await spec1.waitForType('ROOM_STATE');
+
+    spec2.send({ type: 'JOIN_ROOM', roomCode: hostSess.roomCode, nickname: 'SpecTwo' });
+    const spec2Sess = await spec2.waitForType('SESSION_READY');
+    await spec2.waitForType('ROOM_STATE');
+
+    host.send({ type: 'START_GAME' });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+    host.send({ type: 'MAKE_BID', bid: '1' });
+    await east.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'E',
+    );
+    east.send({ type: 'MAKE_BID', bid: 'P' });
+
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain' && m.view.currentTurn === 'S',
+    );
+
+    // Unauthorized CHOOSE_STRAIN from East (non-winner) must return INVALID_STRAIN and not emit GAME_VIEW
+    const viewsBeforeBadStrain = host.countType('GAME_VIEW');
+    east.send({ type: 'CHOOSE_STRAIN', strain: 'H' });
+    expect((await east.waitForType('ERROR')).code).toBe('INVALID_STRAIN');
+    expect(host.countType('GAME_VIEW')).toBe(viewsBeforeBadStrain);
+
+    host.send({ type: 'CHOOSE_STRAIN', strain: 'NT' });
+
+    // Helper to finish a trick won by West Bot (leaving West Bot on lead with 420ms trickCompleteDelayMs)
+    const completeWestWonTrick = async (expectedCompleted: number) => {
+      const dummyTurn = await host.waitForType(
+        'GAME_VIEW',
+        (m) =>
+          m.view.completedTricksCount === expectedCompleted - 1 &&
+          m.view.currentTurn === 'N' &&
+          m.view.currentTrick.length === 1,
+      );
+      host.send({ type: 'PLAY_CARD', card: dummyTurn.view.legalCards[0]! });
+
+      const eastTurn = await east.waitForType(
+        'GAME_VIEW',
+        (m) =>
+          m.view.completedTricksCount === expectedCompleted - 1 &&
+          m.view.currentTurn === 'E' &&
+          m.view.currentTrick.length === 2,
+      );
+      east.send({ type: 'PLAY_CARD', card: eastTurn.view.legalCards[0]! });
+
+      const southTurn = await host.waitForType(
+        'GAME_VIEW',
+        (m) =>
+          m.view.completedTricksCount === expectedCompleted - 1 &&
+          m.view.currentTurn === 'S' &&
+          m.view.currentTrick.length === 3,
+      );
+      host.send({ type: 'PLAY_CARD', card: southTurn.view.legalCards[0]! });
+
+      await host.waitForType(
+        'GAME_VIEW',
+        (m) =>
+          m.view.completedTricksCount === expectedCompleted &&
+          m.view.currentTrick.length === 0 &&
+          m.view.currentTurn === 'W',
+      );
+    };
+
+    // Trick 1 completes -> West Bot scheduled in 420ms
+    await completeWestWonTrick(1);
+    const viewsAfterT1 = host.countType('GAME_VIEW');
+
+    // During the 420ms pause:
+    // 1. Unseated spectator leaves
+    // 2. Host kicks another unseated spectator
+    // 3. Host sends no-op SET_SEAT_BOT(W, true)
+    // 4. Non-declarer East sends unauthorized CLAIM_TRICKS
+    await delay(25);
+    spec1.send({ type: 'LEAVE_ROOM' });
+    host.send({ type: 'KICK_PLAYER', playerId: spec2Sess.playerId });
+    host.send({ type: 'SET_SEAT_BOT', seat: 'W', enabled: true });
+    east.send({ type: 'CLAIM_TRICKS' });
+
+    expect((await east.waitForType('ERROR')).code).toBe('INVALID_CLAIM');
+    await spec2.waitForType('KICKED');
+
+    // Wait well past botMoveDelayMs (30ms), still well before trickCompleteDelayMs (420ms)
+    await delay(180);
+    // ZERO redundant GAME_VIEWs and West Bot MUST NOT have led Trick 2 yet!
+    expect(host.countType('GAME_VIEW')).toBe(viewsAfterT1);
+    expect(host.latestGameView()?.currentTrick).toHaveLength(0);
+
+    // After the full 420ms pause elapses, West Bot leads Trick 2 normally
+    const trick2Lead = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.completedTricksCount === 1 && m.view.currentTrick.length === 1,
+      2000,
+    );
+    expect(trick2Lead.view.currentTrick[0]?.seat).toBe('W');
+
+    // Also verify bot choose_strain timer is NOT clobbered/reset by unauthorized CHOOSE_STRAIN
+    const northWinsBot: BotStrategy = {
+      ...baselineBot,
+      name: 'north-wins-level3-bot',
+      chooseBid: (view) =>
+        view.currentTurn === 'N' && view.highestBid === null ? '1' : 'P',
+      chooseStrain: () => 'S',
+    };
+    const { info: info2 } = await bootServer({
+      botStrategy: northWinsBot,
+      botMoveDelayMs: 320,
+      trickCompleteDelayMs: 30,
+    });
+    const host2 = await connectClient(info2.wsUrl);
+    host2.send({
+      type: 'CREATE_ROOM',
+      nickname: 'StrainGuardHost',
+      mode: 'bidding',
+      level: 3,
+      visibility: 'private',
+    });
+    await host2.waitForType('SESSION_READY');
+    await host2.waitForType('ROOM_STATE');
+    host2.send({ type: 'START_GAME' });
+    await host2.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+    host2.send({ type: 'MAKE_BID', bid: 'P' });
+    // W passes -> N bids 1 -> E passes -> S passes -> W passes -> choose_strain for N (bot, 320ms delay)
+    await host2.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.highestBid?.seat === 'N',
+    );
+    host2.send({ type: 'MAKE_BID', bid: 'P' });
+    await host2.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain' && m.view.currentTurn === 'N',
+    );
+    const botStrainEnteredAt = Date.now();
+
+    // Spam unauthorized CHOOSE_STRAIN from S at 150ms & 250ms — must NOT keep pushing back N's 320ms timer!
+    await delay(150);
+    host2.send({ type: 'CHOOSE_STRAIN', strain: 'NT' });
+    expect((await host2.waitForType('ERROR')).code).toBe('INVALID_STRAIN');
+    await delay(100);
+    host2.send({ type: 'CHOOSE_STRAIN', strain: 'H' });
+    expect((await host2.waitForType('ERROR')).code).toBe('INVALID_STRAIN');
+
+    // Bot N should still complete choose_strain around ~320ms from entry (not reset +320ms after 250ms = 570ms)
+    await host2.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'playing',
+      2000,
+    );
+    const totalStrainMs = Date.now() - botStrainEnteredAt;
+    expect(totalStrainMs).toBeLessThan(480);
+
+    // Also verify spectator LEAVE_ROOM on a scored hand does NOT send a duplicate GAME_VIEW(phase='scored')
+    const { info: info3 } = await bootServer({
+      botMoveDelayMs: 5,
+      trickCompleteDelayMs: 5,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: trick1WestWinsHands(),
+        }),
+    });
+    const host3 = await connectClient(info3.wsUrl);
+    const spec3 = await connectClient(info3.wsUrl);
+    host3.send({
+      type: 'CREATE_ROOM',
+      nickname: 'ScoredHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const host3Sess = await host3.waitForType('SESSION_READY');
+    await host3.waitForType('ROOM_STATE');
+    spec3.send({ type: 'JOIN_ROOM', roomCode: host3Sess.roomCode, nickname: 'ScoredSpec' });
+    await spec3.waitForType('SESSION_READY');
+    await spec3.waitForType('ROOM_STATE');
+
+    host3.send({ type: 'START_GAME' });
+    const t1Dummy = await host3.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'playing' && m.view.currentTurn === 'N' && m.view.currentTrick.length === 1,
+    );
+    host3.send({ type: 'PLAY_CARD', card: t1Dummy.view.legalCards[0]! });
+    const t1South = await host3.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'playing' && m.view.currentTurn === 'S' && m.view.currentTrick.length === 3,
+    );
+    host3.send({ type: 'PLAY_CARD', card: t1South.view.legalCards[0]! });
+    await host3.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.completedTricksCount === 1 && m.view.canClaimRemaining === true,
+    );
+    host3.send({ type: 'CLAIM_TRICKS' });
+    await host3.waitForType('GAME_VIEW', (m) => m.view.phase === 'scored');
+
+    const viewsAfterScored = host3.countType('GAME_VIEW');
+    spec3.send({ type: 'LEAVE_ROOM' });
+    await host3.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.members.length === 1,
+    );
+    await delay(40);
+    expect(host3.countType('GAME_VIEW')).toBe(viewsAfterScored);
+  });
+
+  // ==========================================================================
+  // 33. Rate-Limited or Cap-Limited CREATE_ROOM Preserves Caller's Existing Room
+  // ==========================================================================
+  it('checks canCreateRoom before leaving the caller existing room on rate-limited or cap-limited CREATE_ROOM', async () => {
+    const { server, info } = await bootServer({
+      rateLimit: {
+        roomCreationMax: 1,
+        roomCreationWindowMs: 60_000,
+        maxActiveRooms: 10,
+      },
+    });
+
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SoloHost',
+      mode: 'quick',
+      visibility: 'public',
+    });
+    const session = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+    expect(server.roomManager.activeRoomCount).toBe(1);
+
+    // Second CREATE_ROOM from the same host hits roomCreationMax=1
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SoloHost',
+      mode: 'quick',
+      visibility: 'public',
+    });
+    const err = await host.waitForType('ERROR');
+    expect(err.code).toBe('RATE_LIMITED');
+
+    // Existing room MUST still be alive and host MUST still be a seated member!
+    expect(server.roomManager.activeRoomCount).toBe(1);
+    host.send({ type: 'LOCK_SEATS', locked: true });
+    const updatedRoom = await host.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.code === session.roomCode && m.room.seatsLocked === true,
+    );
+    expect(updatedRoom.room.hostId).toBe(session.playerId);
+
+    // Also verify maxActiveRooms cap does not destroy existing room
+    const { server: capServer, info: capInfo } = await bootServer({
+      rateLimit: {
+        roomCreationMax: 10,
+        roomCreationWindowMs: 60_000,
+        maxActiveRooms: 1,
+      },
+    });
+    const capHost = await connectClient(capInfo.wsUrl);
+    capHost.send({
+      type: 'CREATE_ROOM',
+      nickname: 'CapHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const capSess = await capHost.waitForType('SESSION_READY');
+    await capHost.waitForType('ROOM_STATE');
+    expect(capServer.roomManager.activeRoomCount).toBe(1);
+
+    capHost.send({
+      type: 'CREATE_ROOM',
+      nickname: 'CapHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const capErr = await capHost.waitForType('ERROR');
+    expect(capErr.code).toBe('MAX_ROOMS_REACHED');
+    expect(capServer.roomManager.activeRoomCount).toBe(1);
+    capHost.send({ type: 'LOCK_SEATS', locked: true });
+    const stillInRoom = await capHost.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.code === capSess.roomCode && m.room.seatsLocked === true,
+    );
+    expect(stillInRoom.room.hostId).toBe(capSess.playerId);
+  });
+
+  // ==========================================================================
+  // 34. Mid-Game TAKE_SEAT at Trick 0 (Before Opening Lead) Transfers Bot Declarer to Human Partner
+  // ==========================================================================
+  it('transfers bot declarer to human partner on mid-game TAKE_SEAT before the opening lead (and skips transfer after opening lead)', async () => {
+    const laydownHands = (): Record<Seat, Card[]> => ({
+      S: RANKS.map((rank) => ({ suit: 'S', rank })),
+      N: RANKS.map((rank) => ({ suit: 'H', rank })),
+      E: RANKS.map((rank) => ({ suit: 'D', rank })),
+      W: RANKS.map((rank) => ({ suit: 'C', rank })),
+    });
+
+    const { info } = await bootServer({
+      botMoveDelayMs: 350,
+      trickCompleteDelayMs: 350,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: laydownHands(),
+        }),
+    });
+
+    const host = await connectClient(info.wsUrl);
+    const latePartner = await connectClient(info.wsUrl);
+
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'EastHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const hostSess = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    // Host sits at E so S and N both become bots; Quick Play assigns Bot S as declarer, W on opening lead (350ms delay)
+    host.send({ type: 'TAKE_SEAT', seat: 'E' });
+    await host.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'E');
+
+    latePartner.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSess.roomCode,
+      nickname: 'HumanNorth',
+    });
+    await latePartner.waitForType('SESSION_READY');
+    await latePartner.waitForType('ROOM_STATE');
+
+    host.send({ type: 'START_GAME' });
+    const preLeadView = await latePartner.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.completedTricksCount === 0 &&
+        m.view.currentTrick.length === 0,
+    );
+    expect(preLeadView.view.contract?.declarer).toBe('S');
+    expect(preLeadView.view.currentTurn).toBe('W');
+
+    // Spectator takes seat N BEFORE West bot makes the opening lead!
+    latePartner.send({ type: 'TAKE_SEAT', seat: 'N' });
+
+    const transferredView = await latePartner.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.viewerSeat === 'N' && m.view.contract?.declarer === 'N',
+    );
+    expect(transferredView.view.contract?.declarer).toBe('N');
+    expect(transferredView.view.dummySeat).toBe('S');
+    // Opening lead shifts clockwise from left of S (W) to left of N (E = EastHost)!
+    expect(transferredView.view.currentTurn).toBe('E');
+
+    const handoffChat = await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text ===
+          'HumanNorth (North) took over as declarer from partner Bot (South).',
+    );
+    expect(handoffChat.message.kind).toBe('system');
+
+    // Now test that AFTER the opening lead has been played, taking partner seat does NOT transfer declarer
+    const { info: info2 } = await bootServer({
+      botMoveDelayMs: 10,
+      trickCompleteDelayMs: 10,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: laydownHands(),
+        }),
+    });
+    const host2 = await connectClient(info2.wsUrl);
+    const lateAfterLead = await connectClient(info2.wsUrl);
+
+    host2.send({
+      type: 'CREATE_ROOM',
+      nickname: 'EastHost2',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const host2Sess = await host2.waitForType('SESSION_READY');
+    await host2.waitForType('ROOM_STATE');
+    host2.send({ type: 'TAKE_SEAT', seat: 'E' });
+    await host2.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'E');
+
+    lateAfterLead.send({
+      type: 'JOIN_ROOM',
+      roomCode: host2Sess.roomCode,
+      nickname: 'LateDummy',
+    });
+    await lateAfterLead.waitForType('SESSION_READY');
+    await lateAfterLead.waitForType('ROOM_STATE');
+
+    host2.send({ type: 'START_GAME' });
+    // Wait until W leads and N plays, pausing at human East's turn (currentTrick.length === 2)
+    await host2.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.currentTurn === 'E' &&
+        m.view.currentTrick.length === 2,
+    );
+
+    lateAfterLead.send({ type: 'TAKE_SEAT', seat: 'N' });
+    const afterLeadView = await lateAfterLead.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.viewerSeat === 'N',
+    );
+    expect(afterLeadView.view.contract?.declarer).toBe('S');
+    expect(afterLeadView.view.dummySeat).toBe('N');
   });
 });

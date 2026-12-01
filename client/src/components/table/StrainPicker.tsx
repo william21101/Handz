@@ -80,9 +80,11 @@ export function StrainPicker({
                   surface="ui"
                   size={30}
                 />
-                <span className="text-xs font-bold text-[var(--hz-text-secondary)] tabular-nums">
-                  {count !== null ? count : 'NT'}
-                </span>
+                {count !== null && (
+                  <span className="text-xs font-bold text-[var(--hz-text-secondary)] tabular-nums">
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -9,6 +9,8 @@ import {
   baselineBot,
   controllerOf,
   createGame,
+  getLegalBids,
+  getLegalCards,
   getLevelConfig,
   nextSeat,
   replayGame,
@@ -118,6 +120,8 @@ export interface ClientConnection {
 export interface RoomManagerOptions {
   /** Delay before a bot takes a normal bid/strain/card action. Default: 450ms */
   botMoveDelayMs?: number;
+  /** Delay before a bot takes a trivial forced action (singleton, Trick 13, forced pass). Default: 100ms */
+  trivialBotMoveDelayMs?: number;
   /** Delay before a bot leads after a trick completes. Default: 1300ms */
   trickCompleteDelayMs?: number;
   /** Idle TTL before automatic room eviction. Default: 30 minutes */
@@ -185,6 +189,7 @@ export class RoomManager {
   private readonly socketMembership = new Map<string, SocketMembership>();
   private readonly rateLimiter: RateLimiter;
   private readonly botMoveDelayMs: number;
+  private readonly trivialBotMoveDelayMs: number;
   private readonly trickCompleteDelayMs: number;
   private readonly roomIdleTtlMs: number;
   private readonly hostDisconnectGraceMs: number;
@@ -196,6 +201,7 @@ export class RoomManager {
 
   constructor(options: RoomManagerOptions = {}) {
     this.botMoveDelayMs = options.botMoveDelayMs ?? 450;
+    this.trivialBotMoveDelayMs = options.trivialBotMoveDelayMs ?? 100;
     this.trickCompleteDelayMs = options.trickCompleteDelayMs ?? 1300;
     this.roomIdleTtlMs = options.roomIdleTtlMs ?? 30 * 60 * 1000;
     this.hostDisconnectGraceMs = options.hostDisconnectGraceMs ?? 45_000;
@@ -449,7 +455,9 @@ export class RoomManager {
 
       if (room.status === 'playing' && room.game && subbedBotSeats.length > 0) {
         this.broadcastGameViews(room);
-        this.scheduleNextBotAction(room, false);
+        if (room.botTimer === null) {
+          this.scheduleNextBotAction(room, false);
+        }
       }
 
       for (const sub of subbedBotSeats) {
@@ -500,15 +508,15 @@ export class RoomManager {
     conn: ClientConnection,
     msg: Extract<ClientMessage, { type: 'CREATE_ROOM' }>,
   ): void {
-    // If socket was in a previous room, leave it cleanly first
-    if (this.socketMembership.has(conn.id)) {
-      this.handleLeaveRoom(conn);
-    }
-
     const check = this.rateLimiter.canCreateRoom(conn.ip, this.rooms.size);
     if (!check.allowed) {
       this.sendError(conn, check.code, check.message);
       return;
+    }
+
+    // If socket was in a previous room, leave it cleanly first
+    if (this.socketMembership.has(conn.id)) {
+      this.handleLeaveRoom(conn);
     }
 
     const code = this.generateUniqueRoomCode();
@@ -865,9 +873,11 @@ export class RoomManager {
 
     this.broadcastRoomState(room);
 
-    if (room.status === 'playing' && room.game) {
+    if (member.seat !== null && room.status === 'playing' && room.game) {
       this.broadcastGameViews(room);
-      this.scheduleNextBotAction(room, false);
+      if (room.botTimer === null) {
+        this.scheduleNextBotAction(room, false);
+      }
     }
 
     if (member.seat !== null && room.status === 'playing') {
@@ -954,6 +964,20 @@ export class RoomManager {
       room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
 
+      let handoffFrom: Seat | null = null;
+      let handoffTo: Seat | null = null;
+      if (
+        room.game &&
+        room.game.phase === 'playing' &&
+        room.game.completedTricks.length === 0 &&
+        room.game.currentTrick.length === 0
+      ) {
+        const transfer = this.applyBotDeclarerTransfer(room, room.game);
+        room.game = transfer.game;
+        handoffFrom = transfer.handoffFrom;
+        handoffTo = transfer.handoffTo;
+      }
+
       this.broadcastRoomState(room);
       if (room.game) {
         this.broadcastGameViews(room);
@@ -962,6 +986,7 @@ export class RoomManager {
         room,
         `${member.nickname} took over ${SEAT_LABELS[seat]} from Bot.`,
       );
+      this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
       if (room.visibility === 'public') {
         this.broadcastLobbyRooms();
       }
@@ -1040,6 +1065,9 @@ export class RoomManager {
     const current = room.seats[seat];
 
     if (enabled) {
+      if (current.type === 'bot') {
+        return;
+      }
       let replacedNickname: string | null = null;
       if (current.type === 'human') {
         if (current.connected) {
@@ -1077,7 +1105,9 @@ export class RoomManager {
 
       if (room.status === 'playing' && room.game) {
         this.broadcastGameViews(room);
-        this.scheduleNextBotAction(room, false);
+        if (room.botTimer === null) {
+          this.scheduleNextBotAction(room, false);
+        }
       }
       return;
     }
@@ -1145,9 +1175,11 @@ export class RoomManager {
 
     this.broadcastRoomState(room);
 
-    if (room.status === 'playing' && room.game) {
+    if (target.seat !== null && room.status === 'playing' && room.game) {
       this.broadcastGameViews(room);
-      this.scheduleNextBotAction(room, false);
+      if (room.botTimer === null) {
+        this.scheduleNextBotAction(room, false);
+      }
     }
 
     if (target.seat !== null && room.status === 'playing') {
@@ -1302,8 +1334,6 @@ export class RoomManager {
       return;
     }
 
-    this.clearRoomTimer(room);
-
     const prevDealNumber = room.game.dealNumber;
     let redealt = false;
     let handoffFrom: Seat | null = null;
@@ -1315,9 +1345,14 @@ export class RoomManager {
       const transfer = this.applyBotDeclarerTransfer(room, afterBid);
       handoffFrom = transfer.handoffFrom;
       handoffTo = transfer.handoffTo;
+      this.clearRoomTimer(room);
       room.game = transfer.game;
       room.dealer = transfer.game.dealer;
       room.lastDealNumber = Math.max(room.lastDealNumber, transfer.game.dealNumber);
+      if (redealt) {
+        room.isReplayHand = false;
+        room.scoredCurrentHand = false;
+      }
       room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
     } catch (err) {
@@ -1326,7 +1361,6 @@ export class RoomManager {
         'INVALID_BID',
         err instanceof Error ? err.message : 'Illegal bid.',
       );
-      this.scheduleNextBotAction(room, false);
       return;
     }
 
@@ -1368,21 +1402,33 @@ export class RoomManager {
       return;
     }
 
-    this.clearRoomTimer(room);
+    if (!room.game.highestBid || room.game.highestBid.seat !== member.seat) {
+      this.sendError(
+        conn,
+        'INVALID_STRAIN',
+        room.game.highestBid
+          ? `Only the auction winner (${room.game.highestBid.seat}) can choose strain, not ${member.seat}.`
+          : 'Cannot choose strain without a winning bid.',
+      );
+      return;
+    }
 
+    let nextGame: GameState;
     try {
-      room.game = applyChooseStrain(room.game, member.seat, strain);
-      room.consecutiveBotRedeals = 0;
-      room.lastActivityAt = Date.now();
+      nextGame = applyChooseStrain(room.game, member.seat, strain);
     } catch (err) {
       this.sendError(
         conn,
         'INVALID_STRAIN',
         err instanceof Error ? err.message : 'Cannot choose strain.',
       );
-      this.scheduleNextBotAction(room, false);
       return;
     }
+
+    this.clearRoomTimer(room);
+    room.game = nextGame;
+    room.consecutiveBotRedeals = 0;
+    room.lastActivityAt = Date.now();
 
     this.broadcastGameViews(room);
     this.scheduleNextBotAction(room, false);
@@ -1425,22 +1471,23 @@ export class RoomManager {
       return;
     }
 
-    this.clearRoomTimer(room);
-
     const prevCompleted = room.game.completedTricks.length;
+    let nextGame: GameState;
     try {
-      room.game = applyPlayCard(room.game, member.seat, card);
-      room.consecutiveBotRedeals = 0;
-      room.lastActivityAt = Date.now();
+      nextGame = applyPlayCard(room.game, member.seat, card);
     } catch (err) {
       this.sendError(
         conn,
         'INVALID_PLAY',
         err instanceof Error ? err.message : 'Illegal card play.',
       );
-      this.scheduleNextBotAction(room, false);
       return;
     }
+
+    this.clearRoomTimer(room);
+    room.game = nextGame;
+    room.consecutiveBotRedeals = 0;
+    room.lastActivityAt = Date.now();
 
     const trickJustCompleted = room.game.completedTricks.length > prevCompleted;
     const justFlippedMemory =
@@ -1620,22 +1667,32 @@ export class RoomManager {
       return;
     }
 
-    this.clearRoomTimer(room);
+    if (!room.game.contract || room.game.contract.declarer !== member.seat) {
+      this.sendError(
+        conn,
+        'INVALID_CLAIM',
+        'Only the declarer can claim remaining tricks.',
+      );
+      return;
+    }
 
     const remainingTricks = room.game.hands[member.seat].length;
+    let nextGame: GameState;
     try {
-      room.game = applyClaimRemainingTricks(room.game, member.seat);
-      room.consecutiveBotRedeals = 0;
-      room.lastActivityAt = Date.now();
+      nextGame = applyClaimRemainingTricks(room.game, member.seat);
     } catch (err) {
       this.sendError(
         conn,
         'INVALID_CLAIM',
         err instanceof Error ? err.message : 'Cannot claim remaining tricks.',
       );
-      this.scheduleNextBotAction(room, false);
       return;
     }
+
+    this.clearRoomTimer(room);
+    room.game = nextGame;
+    room.consecutiveBotRedeals = 0;
+    room.lastActivityAt = Date.now();
 
     const justScored = this.finalizeScoredHand(room);
     this.broadcastGameViews(room);
@@ -1754,6 +1811,25 @@ export class RoomManager {
     return game.currentTurn;
   }
 
+  private isTrivialBotAction(game: GameState): boolean {
+    if (game.phase === 'playing') {
+      const activeHand = game.hands[game.currentTurn];
+      if (activeHand.length <= 1) return true;
+      const legal = getLegalCards(activeHand, game.currentTrick);
+      return legal.length <= 1;
+    }
+    if (game.phase === 'bidding') {
+      const legalBids = getLegalBids(
+        game.auction,
+        game.level,
+        game.currentTurn,
+        game.revealedSeats,
+      );
+      return legalBids.length <= 1;
+    }
+    return false;
+  }
+
   private scheduleNextBotAction(room: RoomRecord, trickJustCompleted: boolean): void {
     this.clearRoomTimer(room);
 
@@ -1780,7 +1856,11 @@ export class RoomManager {
       return;
     }
 
-    const delay = trickJustCompleted ? this.trickCompleteDelayMs : this.botMoveDelayMs;
+    const delay = trickJustCompleted
+      ? this.trickCompleteDelayMs
+      : this.isTrivialBotAction(room.game)
+        ? Math.min(this.botMoveDelayMs, this.trivialBotMoveDelayMs)
+        : this.botMoveDelayMs;
     const roomCode = room.code;
 
     room.botTimer = setTimeout(() => {
@@ -1819,6 +1899,7 @@ export class RoomManager {
       let handoffFrom: Seat | null = null;
       let handoffTo: Seat | null = null;
       let justFlippedMemory = false;
+      let botClaimedTricks: { seat: Seat; count: number } | null = null;
 
       if (room.game.phase === 'bidding') {
         const prevDealNumber = room.game.dealNumber;
@@ -1831,6 +1912,10 @@ export class RoomManager {
         room.game = transfer.game;
         room.dealer = transfer.game.dealer;
         room.lastDealNumber = Math.max(room.lastDealNumber, transfer.game.dealNumber);
+        if (redealt) {
+          room.isReplayHand = false;
+          room.scoredCurrentHand = false;
+        }
 
         if (redealt && SEATS.every((s) => room.seats[s].type === 'bot')) {
           room.consecutiveBotRedeals += 1;
@@ -1849,15 +1934,33 @@ export class RoomManager {
         room.game = transfer.game;
         room.consecutiveBotRedeals = 0;
       } else if (room.game.phase === 'playing') {
-        const prevCompleted = room.game.completedTricks.length;
-        const card = this.botStrategy.chooseCard(view);
-        room.game = applyPlayCard(room.game, controllerSeat, card);
-        trickJustCompleted = room.game.completedTricks.length > prevCompleted;
-        justFlippedMemory =
-          prevCompleted === 0 &&
-          room.game.completedTricks.length === 1 &&
-          room.game.mode === 'bidding' &&
-          getLevelConfig(room.game.level).factSheetMode === 'hide_after_trick_1';
+        let claimed = false;
+        if (
+          room.game.currentTrick.length === 0 &&
+          room.game.contract?.declarer === controllerSeat &&
+          view.canClaimRemaining
+        ) {
+          const remainingTricks = room.game.hands[controllerSeat].length;
+          try {
+            room.game = applyClaimRemainingTricks(room.game, controllerSeat);
+            room.consecutiveBotRedeals = 0;
+            botClaimedTricks = { seat: controllerSeat, count: remainingTricks };
+            claimed = true;
+          } catch {
+            // Fall back to regular card play if claim unexpectedly fails
+          }
+        }
+        if (!claimed) {
+          const prevCompleted = room.game.completedTricks.length;
+          const card = this.botStrategy.chooseCard(view);
+          room.game = applyPlayCard(room.game, controllerSeat, card);
+          trickJustCompleted = room.game.completedTricks.length > prevCompleted;
+          justFlippedMemory =
+            prevCompleted === 0 &&
+            room.game.completedTricks.length === 1 &&
+            room.game.mode === 'bidding' &&
+            getLevelConfig(room.game.level).factSheetMode === 'hide_after_trick_1';
+        }
       } else {
         return;
       }
@@ -1883,6 +1986,12 @@ export class RoomManager {
         this.emitSystemChat(
           room,
           'Memory Flip: Trick 1 complete — Fact Sheets are now hidden!',
+        );
+      }
+      if (botClaimedTricks !== null) {
+        this.emitSystemChat(
+          room,
+          `${SEAT_LABELS[botClaimedTricks.seat]} Bot claimed the remaining ${botClaimedTricks.count} tricks!`,
         );
       }
       if (justScored) {

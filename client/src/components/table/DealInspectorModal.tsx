@@ -96,20 +96,20 @@ function CompassHandBox({
           : 'border-[var(--hz-border)]'
       }`}
     >
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="font-mono text-[11px] font-bold text-[var(--hz-text-muted)]">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <span className="shrink-0 font-mono text-[11px] font-bold text-[var(--hz-text-muted)]">
             {seat}
           </span>
-          <span className="truncate font-semibold text-[var(--hz-text)]">
+          <span className="shrink-0 font-semibold text-[var(--hz-text)]">
             {SEAT_FULL_NAMES[seat]}
           </span>
-          <span className="hidden truncate text-[var(--hz-text-muted)] sm:inline">
+          <span className="hidden min-w-0 truncate text-[var(--hz-text-muted)] sm:inline">
             ({name})
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
           <span className="text-[11px] font-semibold text-[var(--hz-text-muted)]">
             {hcp} HCP
           </span>

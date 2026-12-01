@@ -187,4 +187,42 @@ describe('DealInspectorModal', () => {
     expect(onReplayFromTrick).toHaveBeenCalledWith(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps seat full names non-truncating and wraps header badges when HCP, Dummy, and Lead all appear', () => {
+    const eastDeclaresScore: HandScore = {
+      ...SCORE,
+      contract: { level: 3, strain: 'S', declarer: 'E', doubled: 'none', vulnerable: false },
+      declarerSide: 'EW',
+    };
+
+    render(
+      <DealInspectorModal
+        open
+        score={eastDeclaresScore}
+        allHands={HANDS}
+        completedTricks={TRICKS}
+        seats={SEATS}
+        fourColorDeck={false}
+        onClose={() => {}}
+      />,
+    );
+
+    // Step to Trick 1 where West is both Dummy (East declared) and Lead
+    fireEvent.click(screen.getByRole('button', { name: 'Next trick' }));
+    const westBox = screen.getByTestId('inspector-hand-W');
+    expect(westBox.textContent).toContain('West');
+    expect(westBox.textContent).toContain('Dummy');
+    expect(westBox.textContent).toContain('Lead');
+
+    const seatNameEl = Array.from(westBox.querySelectorAll('span')).find(
+      (el) => el.textContent === 'West',
+    );
+    expect(seatNameEl).toBeTruthy();
+    expect(seatNameEl?.className).toContain('shrink-0');
+    expect(seatNameEl?.className).not.toContain('truncate');
+
+    // Header row uses flex-wrap so badges never squeeze "West" into "W..."
+    const headerRow = westBox.firstElementChild;
+    expect(headerRow?.className).toContain('flex-wrap');
+  });
 });

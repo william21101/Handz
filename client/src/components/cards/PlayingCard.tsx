@@ -52,7 +52,6 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
       dimmed = false,
       selected = false,
       highlighted = false,
-      isTrump = false,
       disabled = false,
       interactive,
       tabIndex,
@@ -104,7 +103,6 @@ export const PlayingCard = forwardRef<HTMLButtonElement, PlayingCardProps>(
         spec={spec}
         fourColorDeck={fourColorDeck}
         dimmed={dimmed}
-        isTrump={isTrump}
       />
     );
 

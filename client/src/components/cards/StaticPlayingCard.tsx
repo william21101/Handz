@@ -2,7 +2,7 @@ import { RANK_LABELS, type Card } from '@handz/shared';
 import { SuitIcon, getSuitColorClass, getSuitColorToken } from './SuitIcon';
 import { formatCardAriaLabel } from '../table/tableUtils';
 
-export type PlayingCardSize = 'xs' | 'sm' | 'md' | 'lg' | 'arena' | 'dummy';
+export type PlayingCardSize = 'xs' | 'sm' | 'md' | 'lg' | 'arena' | 'dummy' | 'sideDummy';
 
 export interface StaticPlayingCardProps {
   card?: Card;
@@ -50,10 +50,12 @@ export const CARD_SIZE_CLASSES: Record<PlayingCardSize, PlayingCardSizeSpec> = {
   md: {
     frame: 'hz-card-md',
     radius: 'rounded-[9px]',
-    rankText: 'text-[17px] sm:text-[21px] md:text-[23px]',
+    rankText: 'text-[15px] sm:text-[21px] md:text-[23px]',
     indexSuit: 14,
+    indexSuitClass: 'h-[12px] w-[12px] sm:h-[14px] sm:w-[14px]',
     centerSuit: 28,
-    padding: 'p-1.5 sm:p-2',
+    centerSuitClass: 'h-[22px] w-[22px] sm:h-[28px] sm:w-[28px]',
+    padding: 'p-1 sm:p-2',
   },
   lg: {
     frame: 'hz-card-lg',
@@ -80,6 +82,15 @@ export const CARD_SIZE_CLASSES: Record<PlayingCardSize, PlayingCardSizeSpec> = {
     indexSuit: 11,
     centerSuit: 16,
     padding: 'px-1.5 pt-[3px] pb-1',
+  },
+  sideDummy: {
+    frame: 'hz-card-side-dummy',
+    radius: 'rounded-[6px]',
+    rankText: 'text-[13px] sm:text-[14px]',
+    indexSuit: 10,
+    centerSuit: 17,
+    centerSuitClass: 'h-[13px] w-[13px] sm:h-[17px] sm:w-[17px]',
+    padding: 'p-1 sm:p-[5px]',
   },
 };
 
@@ -145,14 +156,12 @@ export function PlayingCardFaceContent({
   spec,
   fourColorDeck,
   dimmed,
-  isTrump,
 }: {
   card: Card;
   size: PlayingCardSize;
   spec: PlayingCardSizeSpec;
   fourColorDeck: boolean;
   dimmed: boolean;
-  isTrump: boolean;
 }) {
   const rankLabel = RANK_LABELS[card.rank];
   const isTen = card.rank === 10;
@@ -184,14 +193,6 @@ export function PlayingCardFaceContent({
               size={spec.indexSuit}
             />
           </span>
-          {isTrump && (
-            <span
-              aria-hidden="true"
-              data-testid="trump-dot"
-              title="Trump suit"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--hz-highlight)]"
-            />
-          )}
         </div>
       ) : (
         <div
@@ -200,8 +201,8 @@ export function PlayingCardFaceContent({
           style={{ color: inkColor }}
         >
           <span
-            className={`font-bold tabular-nums leading-[0.95] ${spec.rankText} ${
-              isTen ? '-tracking-[0.07em]' : '-tracking-[0.02em]'
+            className={`font-bold leading-[0.95] ${spec.rankText} ${
+              isTen ? '-tracking-[0.08em]' : 'tabular-nums -tracking-[0.02em]'
             }`}
           >
             {rankLabel}
@@ -213,15 +214,6 @@ export function PlayingCardFaceContent({
             size={spec.indexSuit}
             className={`mt-0.5 ${spec.indexSuitClass ?? ''}`}
           />
-          {/* Subtle editorial green trump dot placed in top-left index so it stays visible when fanned */}
-          {isTrump && size !== 'xs' && (
-            <span
-              aria-hidden="true"
-              data-testid="trump-dot"
-              title="Trump suit"
-              className="mt-1 h-1.5 w-1.5 rounded-full bg-[var(--hz-highlight)]"
-            />
-          )}
         </div>
       )}
 
@@ -253,7 +245,6 @@ export function StaticPlayingCard({
   size = 'md',
   dimmed = false,
   highlighted = false,
-  isTrump = false,
   className = '',
   ariaLabel,
 }: StaticPlayingCardProps) {
@@ -301,7 +292,6 @@ export function StaticPlayingCard({
         spec={spec}
         fourColorDeck={fourColorDeck}
         dimmed={dimmed}
-        isTrump={isTrump}
       />
     </div>
   );

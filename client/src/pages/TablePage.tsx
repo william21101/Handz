@@ -330,7 +330,12 @@ export function RoomTablePage() {
 
   useEffect(() => {
     if (!singletonCard) return;
-    const delayMs = prefs.animationSpeed === 'fast' ? 130 : 260;
+    const delayMs =
+      prefs.animationSpeed === 'turbo'
+        ? 40
+        : prefs.animationSpeed === 'fast'
+          ? 130
+          : 260;
     const timer = window.setTimeout(() => {
       remoteRoomController.playCard(singletonCard);
     }, delayMs);

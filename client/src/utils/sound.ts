@@ -4,9 +4,79 @@
  */
 
 let sharedContext: AudioContext | null = null;
+let gestureReceived = false;
+let gestureListenersBound = false;
+
+type NavigatorWithUserActivation = Navigator & {
+  userActivation?: {
+    hasBeenActive: boolean;
+    isActive: boolean;
+  };
+};
+
+const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchstart'] as const;
+const NON_ACTIVATION_KEYS = new Set(['Escape', 'Shift', 'Control', 'Alt', 'Meta']);
+
+function onFirstUserGesture(event: Event): void {
+  if (
+    typeof KeyboardEvent !== 'undefined' &&
+    event instanceof KeyboardEvent &&
+    NON_ACTIVATION_KEYS.has(event.key)
+  ) {
+    return;
+  }
+  gestureReceived = true;
+  if (typeof window !== 'undefined' && gestureListenersBound) {
+    for (const evt of GESTURE_EVENTS) {
+      window.removeEventListener(evt, onFirstUserGesture, true);
+    }
+    gestureListenersBound = false;
+  }
+}
+
+function ensureGestureListeners(): void {
+  if (gestureReceived || gestureListenersBound || typeof window === 'undefined') {
+    return;
+  }
+  gestureListenersBound = true;
+  for (const evt of GESTURE_EVENTS) {
+    window.addEventListener(evt, onFirstUserGesture, {
+      capture: true,
+      passive: true,
+    });
+  }
+}
+
+ensureGestureListeners();
+
+function canUseAudioContext(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as NavigatorWithUserActivation)
+      : undefined;
+  const isJsdom = Boolean(nav && /jsdom/i.test(nav.userAgent));
+
+  // In real browsers with UserActivation API (Chrome/Safari/Firefox), trust the
+  // browser's own user-activation bit so AudioContext is never created prematurely.
+  if (nav?.userActivation && !isJsdom) {
+    return Boolean(nav.userActivation.hasBeenActive || nav.userActivation.isActive);
+  }
+
+  if (gestureReceived) return true;
+
+  if (nav?.userActivation) {
+    return Boolean(nav.userActivation.hasBeenActive || nav.userActivation.isActive);
+  }
+
+  // In jsdom unit tests (which lack UserActivation), allow mocked AudioContext tests
+  // while still gating older real browsers until the first user gesture occurs.
+  return isJsdom;
+}
 
 function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
+  if (!canUseAudioContext()) return null;
   try {
     if (sharedContext) {
       return sharedContext;

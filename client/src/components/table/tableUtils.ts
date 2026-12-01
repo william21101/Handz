@@ -24,7 +24,7 @@ import {
 export { cardKey, getSuitDisplayOrder, partnerOf };
 
 export type UiTheme = 'dark' | 'light';
-export type AnimationSpeed = 'normal' | 'fast';
+export type AnimationSpeed = 'normal' | 'fast' | 'turbo';
 
 export interface TableUiPreferences {
   fourColorDeck: boolean;

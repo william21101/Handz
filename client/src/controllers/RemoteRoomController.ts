@@ -40,7 +40,12 @@ interface PendingCreate {
   timer: ReturnType<typeof setTimeout>;
 }
 
+type PendingRoomBootstrap =
+  | { type: 'JOIN_ROOM'; roomCode: string; nickname: string }
+  | { type: 'RECONNECT_ROOM'; roomCode: string; sessionToken: string };
+
 const MAX_CHAT_HISTORY = 120;
+const JOIN_TIMEOUT_MS = 10_000;
 
 function getDefaultWsUrl(): string {
   if (typeof window === 'undefined') {
@@ -62,6 +67,7 @@ export class RemoteRoomController implements GameController {
   private readonly wsUrl: string;
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private joinTimer: ReturnType<typeof setTimeout> | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private trickPauseTimer: ReturnType<typeof setTimeout> | null = null;
   private pausedTrick: CompletedTrick | null = null;
@@ -85,6 +91,7 @@ export class RemoteRoomController implements GameController {
 
   private lobbySubscribed = false;
   private activeRoomCode: string | null = null;
+  private pendingRoomBootstrap: PendingRoomBootstrap | null = null;
   private reconnectFallback: { roomCode: string; nickname: string } | null = null;
   private outboundQueue: ClientMessage[] = [];
   private pendingCreate: PendingCreate | null = null;
@@ -155,13 +162,20 @@ export class RemoteRoomController implements GameController {
           m.type === 'RECONNECT_ROOM',
       );
       if (this.activeRoomCode && !hasRoomBootstrapQueued) {
-        const token = useAppStore.getState().getSessionToken(this.activeRoomCode);
-        if (token) {
-          this.sendImmediate({
-            type: 'RECONNECT_ROOM',
-            roomCode: this.activeRoomCode,
-            sessionToken: token,
-          });
+        if (
+          this.pendingRoomBootstrap &&
+          this.pendingRoomBootstrap.roomCode === this.activeRoomCode
+        ) {
+          this.sendImmediate(this.pendingRoomBootstrap);
+        } else {
+          const token = useAppStore.getState().getSessionToken(this.activeRoomCode);
+          if (token) {
+            this.sendImmediate({
+              type: 'RECONNECT_ROOM',
+              roomCode: this.activeRoomCode,
+              sessionToken: token,
+            });
+          }
         }
       }
 
@@ -255,14 +269,11 @@ export class RemoteRoomController implements GameController {
     level?: HandzLevel,
   ): Promise<string> => {
     const cleanNick = getSanitizedNickname(nickname);
+    this.clearJoinTimer();
+    this.pendingRoomBootstrap = null;
     this.kickedReason = null;
     this.roomError = null;
-    this.chatMessages = [];
-    this.unreadChatCount = 0;
-    this.handHistory = [];
-    this.recordedDealKeys.clear();
-    this.view = null;
-    this.room = null;
+    this.resetRoomStateForSwitch();
     this.activeRoomCode = null;
     this.reconnectFallback = null;
     this.isJoining = true;
@@ -285,7 +296,7 @@ export class RemoteRoomController implements GameController {
       }, 10000);
 
       this.pendingCreate = { resolve, reject, timer };
-      this.send({
+      this.enqueueBootstrap({
         type: 'CREATE_ROOM',
         nickname: cleanNick,
         mode,
@@ -320,34 +331,39 @@ export class RemoteRoomController implements GameController {
     this.isJoining = true;
 
     if (this.activeRoomCode !== roomCode) {
-      this.room = null;
-      this.view = null;
-      this.chatMessages = [];
-      this.unreadChatCount = 0;
-      this.handHistory = [];
-      this.recordedDealKeys.clear();
+      this.resetRoomStateForSwitch();
+    } else {
+      this.clearPausedTrick();
     }
     this.activeRoomCode = roomCode;
-    this.emit();
 
     const savedToken = useAppStore.getState().getSessionToken(roomCode);
+    let bootstrap: PendingRoomBootstrap;
     if (savedToken) {
       this.reconnectFallback = this.room
         ? null
         : { roomCode, nickname: cleanNick };
-      this.send({
+      bootstrap = {
         type: 'RECONNECT_ROOM',
         roomCode,
         sessionToken: savedToken,
-      });
+      };
     } else {
       this.reconnectFallback = null;
-      this.send({
+      bootstrap = {
         type: 'JOIN_ROOM',
         roomCode,
         nickname: cleanNick,
-      });
+      };
     }
+
+    this.pendingRoomBootstrap = bootstrap;
+    this.emit();
+
+    if (!this.room) {
+      this.startJoinTimer(roomCode);
+    }
+    this.enqueueBootstrap(bootstrap);
   };
 
   joinRoom = (rawRoomCode: string, nickname: string): void => {
@@ -355,41 +371,54 @@ export class RemoteRoomController implements GameController {
     const cleanNick = getSanitizedNickname(nickname);
     if (!roomCode) return;
     if (this.activeRoomCode !== roomCode) {
-      this.handHistory = [];
-      this.recordedDealKeys.clear();
+      this.resetRoomStateForSwitch();
+    } else {
+      this.clearPausedTrick();
     }
     this.kickedReason = null;
     this.roomError = null;
     this.isJoining = true;
     this.activeRoomCode = roomCode;
     this.reconnectFallback = null;
-    this.emit();
-
-    this.send({
+    const bootstrap: PendingRoomBootstrap = {
       type: 'JOIN_ROOM',
       roomCode,
       nickname: cleanNick,
-    });
+    };
+    this.pendingRoomBootstrap = bootstrap;
+    this.emit();
+
+    if (!this.room) {
+      this.startJoinTimer(roomCode);
+    }
+    this.enqueueBootstrap(bootstrap);
   };
 
   reconnectRoom = (rawRoomCode: string, sessionToken: string): void => {
     const roomCode = normalizeCode(rawRoomCode);
     if (!roomCode || !sessionToken) return;
     if (this.activeRoomCode !== roomCode) {
-      this.handHistory = [];
-      this.recordedDealKeys.clear();
+      this.resetRoomStateForSwitch();
+    } else {
+      this.clearPausedTrick();
     }
     this.kickedReason = null;
     this.roomError = null;
     this.isJoining = true;
     this.activeRoomCode = roomCode;
-    this.emit();
-
-    this.send({
+    this.reconnectFallback = null;
+    const bootstrap: PendingRoomBootstrap = {
       type: 'RECONNECT_ROOM',
       roomCode,
       sessionToken,
-    });
+    };
+    this.pendingRoomBootstrap = bootstrap;
+    this.emit();
+
+    if (!this.room) {
+      this.startJoinTimer(roomCode);
+    }
+    this.enqueueBootstrap(bootstrap);
   };
 
   isAttachedToRoom = (rawRoomCode: string): boolean => {
@@ -409,7 +438,9 @@ export class RemoteRoomController implements GameController {
     this.outboundQueue = this.outboundQueue.filter(
       (m) => m.type === 'SUBSCRIBE_LOBBY' || m.type === 'UNSUBSCRIBE_LOBBY',
     );
+    this.clearJoinTimer();
     this.activeRoomCode = null;
+    this.pendingRoomBootstrap = null;
     this.reconnectFallback = null;
     this.room = null;
     this.view = null;
@@ -543,8 +574,10 @@ export class RemoteRoomController implements GameController {
   dispose = (): void => {
     this.disposed = true;
     this.clearReconnectTimer();
+    this.clearJoinTimer();
     this.clearToastTimer();
     this.clearPausedTrick();
+    this.pendingRoomBootstrap = null;
     if (this.pendingCreate) {
       clearTimeout(this.pendingCreate.timer);
       this.pendingCreate.reject(new Error('Controller disposed'));
@@ -641,11 +674,12 @@ export class RemoteRoomController implements GameController {
       case 'SESSION_READY': {
         const code = normalizeCode(msg.roomCode);
         if (this.activeRoomCode && this.activeRoomCode !== code) {
-          this.handHistory = [];
-          this.recordedDealKeys.clear();
+          this.resetRoomStateForSwitch();
         }
         this.activeRoomCode = code;
+        this.pendingRoomBootstrap = null;
         this.reconnectFallback = null;
+        this.clearJoinTimer();
         this.roomError = null;
         this.isJoining = false;
         useAppStore.getState().setSessionToken(code, msg.sessionToken);
@@ -669,11 +703,12 @@ export class RemoteRoomController implements GameController {
       case 'ROOM_STATE': {
         const code = normalizeCode(msg.room.code);
         if (this.activeRoomCode && this.activeRoomCode !== code) {
-          this.handHistory = [];
-          this.recordedDealKeys.clear();
+          this.resetRoomStateForSwitch();
         }
         this.activeRoomCode = code;
+        this.pendingRoomBootstrap = null;
         this.reconnectFallback = null;
+        this.clearJoinTimer();
         this.roomError = null;
         this.isJoining = false;
         this.room = msg.room;
@@ -700,6 +735,9 @@ export class RemoteRoomController implements GameController {
           nextView.completedTricksCount === prevView.completedTricksCount + 1 &&
           nextView.currentTrick.length === 0 &&
           nextView.lastTrick !== null;
+        const tricksRewound =
+          prevView !== null &&
+          nextView.completedTricksCount < prevView.completedTricksCount;
 
         // Detect passed-out redeal during bidding
         if (
@@ -734,7 +772,8 @@ export class RemoteRoomController implements GameController {
           this.clearPausedTrick();
           this.pausedTrick = nextView.lastTrick;
           const speed = useAppStore.getState().prefs.animationSpeed;
-          const pauseMs = speed === 'fast' ? 450 : 1150;
+          const pauseMs =
+            speed === 'turbo' ? 160 : speed === 'fast' ? 450 : 1150;
           this.trickPauseTimer = setTimeout(() => {
             this.trickPauseTimer = null;
             if (this.disposed) return;
@@ -744,6 +783,7 @@ export class RemoteRoomController implements GameController {
         } else if (
           nextView.currentTrick.length > 0 ||
           !sameDeal ||
+          tricksRewound ||
           nextView.phase === 'bidding' ||
           nextView.phase === 'choose_strain' ||
           nextView.phase === 'scored'
@@ -778,7 +818,9 @@ export class RemoteRoomController implements GameController {
       case 'KICKED': {
         const code = normalizeCode(msg.roomCode);
         useAppStore.getState().clearSessionToken(code);
+        this.clearJoinTimer();
         this.activeRoomCode = null;
+        this.pendingRoomBootstrap = null;
         this.reconnectFallback = null;
         this.room = null;
         this.view = null;
@@ -806,14 +848,19 @@ export class RemoteRoomController implements GameController {
           const fallback = this.reconnectFallback;
           this.reconnectFallback = null;
           useAppStore.getState().clearSessionToken(fallback.roomCode);
-          this.send({
+          const bootstrap: PendingRoomBootstrap = {
             type: 'JOIN_ROOM',
             roomCode: fallback.roomCode,
             nickname: fallback.nickname,
-          });
+          };
+          this.pendingRoomBootstrap = bootstrap;
+          this.startJoinTimer(fallback.roomCode);
+          this.enqueueBootstrap(bootstrap);
           return;
         }
 
+        this.clearJoinTimer();
+        this.pendingRoomBootstrap = null;
         this.isJoining = false;
         if (this.pendingCreate) {
           clearTimeout(this.pendingCreate.timer);
@@ -842,6 +889,7 @@ export class RemoteRoomController implements GameController {
           this.room = null;
           this.view = null;
           this.activeRoomCode = null;
+          this.pendingRoomBootstrap = null;
           this.reconnectFallback = null;
           this.clearPausedTrick();
           this.isJoining = false;
@@ -889,6 +937,72 @@ export class RemoteRoomController implements GameController {
       this.errorToast = null;
       this.emit();
     }, tone === 'info' ? 3500 : 4500);
+  }
+
+  private resetRoomStateForSwitch(): void {
+    this.room = null;
+    this.view = null;
+    this.clearPausedTrick();
+    this.chatMessages = [];
+    this.unreadChatCount = 0;
+    this.handHistory = [];
+    this.recordedDealKeys.clear();
+    this.outboundQueue = this.outboundQueue.filter(
+      (m) => m.type === 'SUBSCRIBE_LOBBY' || m.type === 'UNSUBSCRIBE_LOBBY',
+    );
+  }
+
+  private enqueueBootstrap(
+    msg: Extract<
+      ClientMessage,
+      { type: 'CREATE_ROOM' | 'JOIN_ROOM' | 'RECONNECT_ROOM' }
+    >,
+  ): void {
+    this.outboundQueue = this.outboundQueue.filter(
+      (m) =>
+        m.type !== 'CREATE_ROOM' &&
+        m.type !== 'JOIN_ROOM' &&
+        m.type !== 'RECONNECT_ROOM',
+    );
+    this.send(msg);
+  }
+
+  private startJoinTimer(roomCode: string): void {
+    this.clearJoinTimer();
+    if (this.disposed) return;
+    this.joinTimer = setTimeout(() => {
+      this.joinTimer = null;
+      if (this.disposed) return;
+      if (
+        !this.isJoining ||
+        this.activeRoomCode !== roomCode ||
+        this.room !== null
+      ) {
+        return;
+      }
+      this.outboundQueue = this.outboundQueue.filter(
+        (m) => m.type === 'SUBSCRIBE_LOBBY' || m.type === 'UNSUBSCRIBE_LOBBY',
+      );
+      this.clearReconnectTimer();
+      if (!this.ws) {
+        this.connectionStatus = 'disconnected';
+      }
+      this.activeRoomCode = null;
+      this.pendingRoomBootstrap = null;
+      this.reconnectFallback = null;
+      this.isJoining = false;
+      const message = `Timed out joining table ${roomCode}. Check your connection and try again.`;
+      this.roomError = { code: 'JOIN_TIMEOUT', message };
+      this.showErrorToast(message, 'error');
+      this.emit();
+    }, JOIN_TIMEOUT_MS);
+  }
+
+  private clearJoinTimer(): void {
+    if (this.joinTimer !== null) {
+      clearTimeout(this.joinTimer);
+      this.joinTimer = null;
+    }
   }
 
   private clearReconnectTimer(): void {

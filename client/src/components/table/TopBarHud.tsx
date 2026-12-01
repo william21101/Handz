@@ -24,6 +24,7 @@ import {
 import { SuitIcon } from '../cards/SuitIcon';
 import {
   SEAT_FULL_NAMES,
+  type AnimationSpeed,
   type TableUiPreferences,
 } from './tableUtils';
 
@@ -41,6 +42,18 @@ export interface TopBarHudProps {
   onToggleChat?: () => void;
   onExit?: () => void;
   headerExtra?: ReactNode;
+}
+
+function nextAnimationSpeed(speed: AnimationSpeed): AnimationSpeed {
+  if (speed === 'normal') return 'fast';
+  if (speed === 'fast') return 'turbo';
+  return 'normal';
+}
+
+function formatAnimationSpeedLabel(speed: AnimationSpeed): string {
+  if (speed === 'turbo') return 'Turbo';
+  if (speed === 'fast') return 'Fast';
+  return 'Normal';
 }
 
 function formatVulnerability(vul: Vulnerability): {
@@ -358,10 +371,10 @@ export function TopBarHud({
 
                   <button
                     type="button"
+                    data-testid="speed-toggle-btn"
                     onClick={() =>
                       onChangePrefs({
-                        animationSpeed:
-                          prefs.animationSpeed === 'normal' ? 'fast' : 'normal',
+                        animationSpeed: nextAnimationSpeed(prefs.animationSpeed),
                       })
                     }
                     className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] hz-focus-ring"
@@ -371,7 +384,7 @@ export function TopBarHud({
                       Speed
                     </span>
                     <span className="text-[11px] font-semibold text-[var(--hz-text-secondary)]">
-                      {prefs.animationSpeed === 'fast' ? 'Fast' : 'Normal'}
+                      {formatAnimationSpeedLabel(prefs.animationSpeed)}
                     </span>
                   </button>
 

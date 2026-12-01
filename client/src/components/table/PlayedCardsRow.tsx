@@ -107,8 +107,20 @@ export function PlayedCardsRow({
   const wonCount = quitted.filter((q) => q.won).length;
   const lostCount = quitted.length - wonCount;
 
-  const flipSec = reduceMotion ? 0 : animationSpeed === 'fast' ? 0.16 : 0.32;
-  const turnSec = reduceMotion ? 0 : animationSpeed === 'fast' ? 0.14 : 0.26;
+  const flipSec = reduceMotion
+    ? 0
+    : animationSpeed === 'turbo'
+      ? 0.08
+      : animationSpeed === 'fast'
+        ? 0.16
+        : 0.32;
+  const turnSec = reduceMotion
+    ? 0
+    : animationSpeed === 'turbo'
+      ? 0.07
+      : animationSpeed === 'fast'
+        ? 0.14
+        : 0.26;
 
   return (
     <div

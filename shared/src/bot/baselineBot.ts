@@ -17,8 +17,10 @@ import { chooseEndgameCard } from './endgameSearch.js';
  * - Bidding (Levels 1–9): Fact-Sheet fit + distributional shortness evaluation,
  *   vulnerability-aware X/XX, Level 8 Reveal strategy, Level 9 Takeout Doubles & Stayman.
  * - Card Play (Tricks 1–9): Card counting & void inference from `completedTricks`,
- *   declarer trump drawing / finessing / short-hand ruffing, defender sequence/singleton/
- *   4th-best opening leads, 2nd hand low, cover an honor, 3rd hand high (lowest of equals).
+ *   declarer trump drawing / finessing / short-hand ruffing, Standard American defensive
+ *   leads (Suit vs NT honor/interior sequences, 4th-best, top-of-nothing, doubletons,
+ *   partner's suit, avoiding opponents' bid suits, safe trump leads) & standard carding
+ *   (attitude, count, discards, cover last touching honor, 3rd-hand finesse & NT unblocking).
  * - Endgame (Tricks 10–13): Constrained deterministic world sampling + exact Alpha-Beta
  *   minimax with equivalence pruning.
  */

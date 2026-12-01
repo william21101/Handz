@@ -99,24 +99,24 @@ export function HandFan({
 
   const overlapClass =
     totalCount >= 11
-      ? '-ml-[34px] sm:-ml-[38px] md:-ml-[34px] lg:-ml-[28px]'
+      ? '-ml-[29px] sm:-ml-[38px] md:-ml-[34px] lg:-ml-[28px]'
       : totalCount >= 9
-        ? '-ml-[28px] sm:-ml-[28px] md:-ml-[24px] lg:-ml-[18px]'
+        ? '-ml-[24px] sm:-ml-[28px] md:-ml-[24px] lg:-ml-[18px]'
         : totalCount >= 7
-          ? '-ml-[20px] sm:-ml-[18px] md:-ml-[14px]'
+          ? '-ml-[16px] sm:-ml-[18px] md:-ml-[14px]'
           : totalCount >= 5
-            ? '-ml-[8px] sm:-ml-[8px] md:-ml-[4px]'
+            ? '-ml-[4px] sm:-ml-[8px] md:-ml-[4px]'
             : 'ml-1.5 sm:ml-2';
 
   const suitGapClass =
     totalCount >= 11
-      ? '-ml-[28px] sm:-ml-[26px] md:-ml-[20px] lg:-ml-[10px]'
+      ? '-ml-[27px] sm:-ml-[26px] md:-ml-[20px] lg:-ml-[10px]'
       : totalCount >= 9
-        ? '-ml-[20px] sm:-ml-[14px] md:-ml-[8px] lg:ml-[4px]'
+        ? '-ml-[18px] sm:-ml-[14px] md:-ml-[8px] lg:ml-[4px]'
         : totalCount >= 7
-          ? '-ml-[12px] sm:-ml-[4px] md:ml-[6px]'
+          ? '-ml-[8px] sm:-ml-[4px] md:ml-[6px]'
           : totalCount >= 5
-            ? 'ml-[2px] sm:ml-[10px] md:ml-[16px]'
+            ? 'ml-[4px] sm:ml-[10px] md:ml-[16px]'
             : 'ml-3 sm:ml-5';
 
   const handleCardKeyDown = (
@@ -164,14 +164,14 @@ export function HandFan({
       aria-label={label}
       data-testid="hand-fan"
       data-active-hand={isActiveTurn ? 'true' : 'false'}
-      className="relative mx-auto flex w-full max-w-4xl shrink-0 flex-col items-center px-1 pb-0.5 pt-1 sm:px-4 sm:pb-1"
+      className="relative mx-auto flex w-full max-w-4xl shrink-0 flex-col items-center px-0.5 pb-0.5 pt-1 sm:px-4 sm:pb-1"
     >
       {pendingCard && (
         <div
           data-testid="tap-to-confirm-cue"
           aria-live="polite"
           aria-label={`Tap again to play ${formatCardAriaLabel(pendingCard)}`}
-          className="mb-1 inline-flex items-center gap-1 rounded-full border border-[var(--hz-highlight)] bg-[var(--hz-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hz-highlight)]"
+          className="relative z-50 mb-5 inline-flex items-center gap-1 rounded-full border border-[var(--hz-highlight)] bg-[var(--hz-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hz-highlight)] shadow-sm"
         >
           <span>Tap again to play</span>
           <span className="inline-flex items-center gap-0.5 font-bold tabular-nums">

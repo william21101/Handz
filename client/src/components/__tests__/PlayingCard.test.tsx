@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PlayingCard } from '../cards/PlayingCard';
-import { StaticPlayingCard } from '../cards/StaticPlayingCard';
+import { CARD_SIZE_CLASSES, StaticPlayingCard } from '../cards/StaticPlayingCard';
 import { SuitIcon } from '../cards/SuitIcon';
 import { Toast } from '../common/Toast';
 import { PlayArena } from '../table/PlayArena';
@@ -75,20 +77,19 @@ describe('PlayingCard', () => {
     ).toBe('club-green');
   });
 
-  it('places the green trump dot inside the top-left index so it stays visible when fanned', () => {
+  it('does not render trump dot indicators on cards', () => {
     const { container, rerender } = render(
       <PlayingCard card={{ suit: 'S', rank: 14 }} size="md" isTrump />,
     );
 
     const topLeftIndex = container.querySelector('[data-card-index="top-left"]');
     expect(topLeftIndex).toBeTruthy();
-    const dot = topLeftIndex?.querySelector('[data-testid="trump-dot"]');
-    expect(dot).toBeTruthy();
-
-    rerender(<PlayingCard card={{ suit: 'S', rank: 14 }} size="md" isTrump={false} />);
     expect(screen.queryByTestId('trump-dot')).toBeNull();
 
-    rerender(<PlayingCard card={{ suit: 'S', rank: 14 }} size="xs" isTrump />);
+    rerender(<PlayingCard card={{ suit: 'S', rank: 14 }} size="dummy" isTrump />);
+    expect(screen.queryByTestId('trump-dot')).toBeNull();
+
+    rerender(<PlayingCard card={{ suit: 'S', rank: 14 }} size="sideDummy" isTrump />);
     expect(screen.queryByTestId('trump-dot')).toBeNull();
   });
 
@@ -142,6 +143,13 @@ describe('PlayingCard', () => {
     expect(
       screen.getByRole('img', { name: 'South played Ace of Spades' }),
     ).toBeTruthy();
+
+    // Arena clips exiting cards inside borders and uses full-size fixed slots (no popLayout jumps)
+    const arena = screen.getByTestId('play-arena');
+    expect(arena.className).toContain('overflow-hidden');
+    const bottomSlot = arena.querySelector('[data-arena-slot="bottom"]');
+    expect(bottomSlot?.className).toContain('h-full');
+    expect(bottomSlot?.className).toContain('w-full');
   });
 
   it('uses CSS theme tokens (no hardcoded hex) for dimmed PlayingCard and StaticPlayingCard', () => {
@@ -172,7 +180,7 @@ describe('PlayingCard', () => {
     expect(staticDimmed.getAttribute('data-suit-color')).toBe('diamond-blue');
     expect(staticDimmed.className).toContain('bg-[var(--hz-card-dimmed-bg)]');
     expect(staticDimmed.className).toContain('border-[var(--hz-card-dimmed-border)]');
-    expect(screen.getByTestId('trump-dot')).toBeTruthy();
+    expect(screen.queryByTestId('trump-dot')).toBeNull();
 
     rerender(<StaticPlayingCard faceDown size="sm" />);
     const staticBack = screen.getByRole('img', { name: 'Face-down playing card' });
@@ -187,6 +195,12 @@ describe('PlayingCard', () => {
 
     const liveRegion = container.querySelector('[aria-live="polite"]');
     expect(liveRegion).toBeTruthy();
+    // Anchored top-right on tablet/desktop below TopBarHud and top-2 on mobile (never over TurnBanner/DummyPanel)
+    expect(liveRegion?.className).toContain('top-2');
+    expect(liveRegion?.className).toContain('sm:right-4');
+    expect(liveRegion?.className).toContain('sm:left-auto');
+    expect(liveRegion?.className).toContain('md:top-[3.75rem]');
+    expect(liveRegion?.className).not.toContain('md:top-16');
     const statusEl = screen.getByRole('status');
     expect(statusEl.textContent).toContain('Must follow Spades');
 
@@ -195,5 +209,25 @@ describe('PlayingCard', () => {
 
     rerender(<Toast message={null} tone="warning" onDismiss={onDismiss} />);
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('scopes desktop max-height card CSS rules to min-width: 640px and keeps mobile rank 10 compact', () => {
+    const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8');
+    expect(css).toContain('@media (min-width: 640px) and (max-height: 780px)');
+    expect(css).toContain('@media (min-width: 640px) and (max-height: 660px)');
+    expect(css).not.toMatch(/@media\s*\(max-height:\s*(780|660)px\)/);
+    expect(css).toContain('@media (max-width: 639px) and (max-height: 760px)');
+    expect(css).toContain('@media (max-width: 639px) and (max-height: 680px)');
+
+    expect(CARD_SIZE_CLASSES.md.rankText).toContain('text-[15px]');
+    expect(CARD_SIZE_CLASSES.md.padding).toContain('p-1');
+
+    const { container } = render(
+      <StaticPlayingCard card={{ suit: 'S', rank: 10 }} size="md" />,
+    );
+    const rankEl = container.querySelector('[data-card-index="top-left"] span');
+    expect(rankEl?.textContent).toBe('10');
+    expect(rankEl?.className).toContain('-tracking-[0.08em]');
+    expect(rankEl?.className).not.toContain('tabular-nums');
   });
 });

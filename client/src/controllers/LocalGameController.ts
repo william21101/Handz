@@ -7,6 +7,7 @@ import {
   cloneHands,
   controllerOf,
   createGame,
+  getLegalBids,
   getLegalCards,
   nextSeat,
   replayGame,
@@ -26,9 +27,10 @@ import {
   type SessionScore,
   type Strain,
 } from '@handz/shared';
-import type {
-  AnimationSpeed,
-  HandHistoryEntry,
+import {
+  SEAT_FULL_NAMES,
+  type AnimationSpeed,
+  type HandHistoryEntry,
 } from '../components/table/tableUtils';
 import type { ControllerToast, GameController } from './types';
 
@@ -47,6 +49,16 @@ export interface LocalGameTimings {
   botMoveMs: number;
   trickPauseMs: number;
   singletonPlayMs: number;
+  trivialBotMoveMs?: number;
+  postTrickLeadMs?: number;
+}
+
+interface ResolvedLocalGameTimings {
+  botMoveMs: number;
+  trickPauseMs: number;
+  singletonPlayMs: number;
+  trivialBotMoveMs: number;
+  postTrickLeadMs: number;
 }
 
 export interface LocalGameControllerOptions {
@@ -71,9 +83,28 @@ export interface LocalGameControllerOptions {
 
 const HUMAN_SEAT: Seat = 'S';
 
-const SPEED_TIMINGS: Record<AnimationSpeed, LocalGameTimings> = {
-  normal: { botMoveMs: 450, trickPauseMs: 1300, singletonPlayMs: 260 },
-  fast: { botMoveMs: 150, trickPauseMs: 500, singletonPlayMs: 130 },
+const SPEED_TIMINGS: Record<AnimationSpeed, ResolvedLocalGameTimings> = {
+  normal: {
+    botMoveMs: 450,
+    trickPauseMs: 1300,
+    singletonPlayMs: 260,
+    trivialBotMoveMs: 90,
+    postTrickLeadMs: 40,
+  },
+  fast: {
+    botMoveMs: 150,
+    trickPauseMs: 500,
+    singletonPlayMs: 130,
+    trivialBotMoveMs: 45,
+    postTrickLeadMs: 20,
+  },
+  turbo: {
+    botMoveMs: 40,
+    trickPauseMs: 180,
+    singletonPlayMs: 40,
+    trivialBotMoveMs: 15,
+    postTrickLeadMs: 10,
+  },
 };
 
 function cloneGameState(state: GameState): GameState {
@@ -157,6 +188,7 @@ export class LocalGameController implements GameController {
   private pausedTrick: CompletedTrick | null = null;
   private errorToast: ControllerToast | null = null;
   private toastCounter = 0;
+  private toastExpiresAt: number | null = null;
 
   private isReplayDeal = false;
   private recordedDealKey: string | null = null;
@@ -239,6 +271,7 @@ export class LocalGameController implements GameController {
     ) {
       return;
     }
+    this.flushPendingScoredHand();
     this.clearTimers();
     this.clearToast();
     this.pausedTrick = null;
@@ -347,7 +380,7 @@ export class LocalGameController implements GameController {
     this.pausedTrick = null;
     this.maybeRecordScore();
     this.emit();
-    this.scheduleNextAction();
+    this.scheduleNextAction(true);
   };
 
   claimTricks = (): void => {
@@ -406,6 +439,7 @@ export class LocalGameController implements GameController {
       return;
     }
 
+    this.flushPendingScoredHand();
     this.clearTimers();
     this.pausedTrick = null;
     this.isReplayDeal = true;
@@ -418,6 +452,7 @@ export class LocalGameController implements GameController {
 
   nextHand = (): void => {
     if (this.disposed) return;
+    this.flushPendingScoredHand();
     this.clearTimers();
     this.clearToast();
     this.pausedTrick = null;
@@ -437,6 +472,7 @@ export class LocalGameController implements GameController {
 
   replayHand = (): void => {
     if (this.disposed) return;
+    this.flushPendingScoredHand();
     this.clearTimers();
     this.clearToast();
     this.pausedTrick = null;
@@ -465,6 +501,7 @@ export class LocalGameController implements GameController {
   resume = (): void => {
     if (this.disposed) return;
     if (!this.paused) {
+      this.reconcileToastOnResume();
       if (this.pausedTrick && this.trickPauseTimer === null) {
         this.scheduleTrickPauseEnd();
       } else if (
@@ -477,6 +514,7 @@ export class LocalGameController implements GameController {
       return;
     }
     this.paused = false;
+    this.reconcileToastOnResume();
     if (this.pausedTrick) {
       this.scheduleTrickPauseEnd();
     } else {
@@ -486,25 +524,60 @@ export class LocalGameController implements GameController {
 
   dispose = (): void => {
     if (this.disposed) return;
+    const flushed = this.flushPendingScoredHand();
     this.disposed = true;
     this.paused = true;
     this.clearTimers();
     this.clearToastTimer();
+    this.toastExpiresAt = null;
     this.listeners.clear();
+    if (flushed) {
+      this.snapshot = this.buildSnapshot();
+    }
   };
 
   // ---------------------------------------------------------------------------
   // Internal State Transitions & Timers
   // ---------------------------------------------------------------------------
 
-  private getTimings(): LocalGameTimings {
+  private getTimings(): ResolvedLocalGameTimings {
     const base = SPEED_TIMINGS[this.animationSpeed];
+    const botMoveMs = this.timingOverrides?.botMoveMs ?? base.botMoveMs;
+    const trickPauseMs = this.timingOverrides?.trickPauseMs ?? base.trickPauseMs;
+    const singletonPlayMs =
+      this.timingOverrides?.singletonPlayMs ?? base.singletonPlayMs;
+    const trivialBotMoveMs =
+      this.timingOverrides?.trivialBotMoveMs ??
+      Math.min(botMoveMs, base.trivialBotMoveMs);
+    const postTrickLeadMs =
+      this.timingOverrides?.postTrickLeadMs ??
+      Math.min(botMoveMs, base.postTrickLeadMs);
     return {
-      botMoveMs: this.timingOverrides?.botMoveMs ?? base.botMoveMs,
-      trickPauseMs: this.timingOverrides?.trickPauseMs ?? base.trickPauseMs,
-      singletonPlayMs:
-        this.timingOverrides?.singletonPlayMs ?? base.singletonPlayMs,
+      botMoveMs,
+      trickPauseMs,
+      singletonPlayMs,
+      trivialBotMoveMs,
+      postTrickLeadMs,
     };
+  }
+
+  private isTrivialBotAction(): boolean {
+    if (this.state.phase === 'playing') {
+      const activeHand = this.state.hands[this.state.currentTurn];
+      if (activeHand.length <= 1) return true;
+      const legal = getLegalCards(activeHand, this.state.currentTrick);
+      return legal.length <= 1;
+    }
+    if (this.state.phase === 'bidding') {
+      const legalBids = getLegalBids(
+        this.state.auction,
+        this.state.level,
+        this.state.currentTurn,
+        this.state.revealedSeats,
+      );
+      return legalBids.length <= 1;
+    }
+    return false;
   }
 
   private recordTrickSnapshotIfReady(): void {
@@ -570,11 +643,11 @@ export class LocalGameController implements GameController {
       this.pausedTrick = null;
       this.maybeRecordScore();
       this.emit();
-      this.scheduleNextAction();
+      this.scheduleNextAction(true);
     }, trickPauseMs);
   }
 
-  private scheduleNextAction(): void {
+  private scheduleNextAction(afterTrickPause = false): void {
     this.clearBotTimer();
     this.clearSingletonTimer();
     if (this.disposed || this.paused || this.pausedTrick) return;
@@ -621,12 +694,28 @@ export class LocalGameController implements GameController {
       return;
     }
 
-    const { botMoveMs } = this.getTimings();
+    const timings = this.getTimings();
+    const trivial = this.isTrivialBotAction();
+    let delayMs: number;
+    if (
+      afterTrickPause &&
+      this.state.phase === 'playing' &&
+      this.state.currentTrick.length === 0
+    ) {
+      delayMs = trivial
+        ? Math.min(timings.postTrickLeadMs, timings.trivialBotMoveMs)
+        : timings.postTrickLeadMs;
+    } else if (trivial) {
+      delayMs = timings.trivialBotMoveMs;
+    } else {
+      delayMs = timings.botMoveMs;
+    }
+
     this.botTimer = setTimeout(() => {
       this.botTimer = null;
       if (this.disposed || this.paused || this.pausedTrick) return;
       this.runBotTurn(actor);
-    }, botMoveMs);
+    }, delayMs);
   }
 
   private getActiveControllerSeat(): Seat | null {
@@ -698,9 +787,45 @@ export class LocalGameController implements GameController {
       const controller = controllerOf(this.state.currentTurn, this.state.contract);
       if (controller !== botSeat) return;
       const botView = sanitizeViewForSeat(this.state, botSeat);
+      if (
+        this.state.currentTrick.length === 0 &&
+        this.state.contract?.declarer === botSeat &&
+        botView.canClaimRemaining
+      ) {
+        const remainingTricks = this.state.hands[botSeat].length;
+        try {
+          const nextState = applyClaimRemainingTricks(this.state, botSeat);
+          this.clearTimers();
+          this.pausedTrick = null;
+          this.state = nextState;
+          this.maybeRecordScore();
+          const botName =
+            this.seats[botSeat].nickname ?? `${SEAT_FULL_NAMES[botSeat]} Bot`;
+          this.setToast(
+            `${botName} claimed the remaining ${remainingTricks} tricks!`,
+            'info',
+          );
+          this.emit();
+          return;
+        } catch {
+          // Fall back to regular card play if claim unexpectedly fails
+        }
+      }
       const card = this.bot.chooseCard(botView);
       this.executeCardPlay(botSeat, card);
     }
+  }
+
+  private flushPendingScoredHand(): boolean {
+    if (this.state.phase !== 'scored') return false;
+    const hadPausedTrick = this.pausedTrick !== null;
+    if (hadPausedTrick) {
+      this.clearTrickPauseTimer();
+      this.pausedTrick = null;
+    }
+    const prevHands = this.sessionScore.handsPlayed;
+    this.maybeRecordScore();
+    return hadPausedTrick || this.sessionScore.handsPlayed !== prevHands;
   }
 
   private maybeRecordScore(): void {
@@ -764,13 +889,33 @@ export class LocalGameController implements GameController {
       message,
       tone,
     };
+    this.toastExpiresAt = Date.now() + durationMs;
+    this.scheduleToastDismiss(durationMs);
+  }
+
+  private scheduleToastDismiss(delayMs: number): void {
     this.clearToastTimer();
+    if (this.disposed || this.paused) return;
     this.toastTimer = setTimeout(() => {
       this.toastTimer = null;
+      this.toastExpiresAt = null;
       if (this.disposed) return;
       this.errorToast = null;
       this.emit();
-    }, durationMs);
+    }, delayMs);
+  }
+
+  private reconcileToastOnResume(): void {
+    if (this.errorToast === null || this.toastTimer !== null) return;
+    const remainingMs =
+      this.toastExpiresAt !== null ? this.toastExpiresAt - Date.now() : 3200;
+    if (remainingMs <= 0) {
+      this.errorToast = null;
+      this.toastExpiresAt = null;
+      this.emit();
+    } else {
+      this.scheduleToastDismiss(remainingMs);
+    }
   }
 
   private showToast(
@@ -812,6 +957,7 @@ export class LocalGameController implements GameController {
 
   private clearToast(): void {
     this.clearToastTimer();
+    this.toastExpiresAt = null;
     this.errorToast = null;
   }
 

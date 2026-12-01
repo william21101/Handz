@@ -40,7 +40,7 @@ export function Toast({
     <div
       aria-live="polite"
       aria-atomic="true"
-      className={`pointer-events-none fixed inset-x-0 top-[4.75rem] z-50 flex justify-center px-4 md:top-16 ${className}`}
+      className={`pointer-events-none fixed inset-x-0 top-2 z-50 flex justify-center px-3 sm:inset-x-auto sm:top-[5.25rem] sm:right-4 sm:left-auto sm:justify-end sm:px-0 md:top-[3.75rem] ${className}`}
     >
       {message && (
         <div

@@ -185,8 +185,8 @@ body {
   height: 70px;
 }
 .hz-card-md {
-  width: 58px;
-  height: 84px;
+  width: 54px;
+  height: 78px;
 }
 .hz-card-lg {
   width: 72px;
@@ -216,11 +216,26 @@ body {
   height: var(--hz-dummy-card-h);
 }
 
+/* Side opponent dummy cards (BBO-style upright horizontal suit rows stacked vertically):
+ * Keep --hz-side-dummy-step wider than the top-left vertical index (~20px) so every card is 100% readable. */
+:root {
+  --hz-side-dummy-w: 40px;
+  --hz-side-dummy-h: 52px;
+  --hz-side-dummy-step: 21px;
+}
+.hz-card-side-dummy {
+  width: var(--hz-side-dummy-w);
+  height: var(--hz-side-dummy-h);
+}
+
 @media (min-width: 640px) {
   :root {
     --hz-dummy-card-w: 64px;
     --hz-dummy-card-h: 62px;
     --hz-dummy-step: 25px;
+    --hz-side-dummy-w: 48px;
+    --hz-side-dummy-h: 64px;
+    --hz-side-dummy-step: 25px;
   }
   .hz-card-sm {
     width: 62px;
@@ -243,12 +258,15 @@ body {
   }
 }
 
-/* Compact smoothly on shorter laptop / split-screen viewports */
-@media (max-height: 780px) {
+/* Compact smoothly on shorter laptop / split-screen viewports (desktop/tablet only) */
+@media (min-width: 640px) and (max-height: 780px) {
   :root {
     --hz-dummy-card-w: 56px;
     --hz-dummy-card-h: 52px;
     --hz-dummy-step: 23px;
+    --hz-side-dummy-w: 44px;
+    --hz-side-dummy-h: 58px;
+    --hz-side-dummy-step: 23px;
   }
   .hz-card-sm {
     width: 52px;
@@ -264,23 +282,77 @@ body {
   }
 }
 
-@media (max-height: 660px) {
+@media (min-width: 640px) and (max-height: 660px) {
   :root {
     --hz-dummy-card-w: 50px;
     --hz-dummy-card-h: 46px;
     --hz-dummy-step: 21px;
+    --hz-side-dummy-w: 40px;
+    --hz-side-dummy-h: 52px;
+    --hz-side-dummy-step: 21px;
   }
   .hz-card-sm {
     width: 44px;
     height: 60px;
   }
   .hz-card-md {
-    width: 60px;
-    height: 84px;
+    width: 68px;
+    height: 86px;
   }
   .hz-card-lg {
     width: 62px;
     height: 86px;
+  }
+}
+
+/* Compact cleanly on shorter mobile viewports (e.g. 390x740 iOS Safari inner dvh, 390x667 iPhone SE) */
+@media (max-width: 639px) and (max-height: 760px) {
+  :root {
+    --hz-dummy-card-w: 52px;
+    --hz-dummy-card-h: 50px;
+    --hz-dummy-step: 22px;
+    --hz-side-dummy-w: 38px;
+    --hz-side-dummy-h: 46px;
+    --hz-side-dummy-step: 20px;
+  }
+  .hz-card-sm {
+    width: 46px;
+    height: 64px;
+  }
+  .hz-card-md {
+    width: 54px;
+    height: 72px;
+  }
+  .hz-card-lg {
+    width: 64px;
+    height: 88px;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 680px) {
+  :root {
+    --hz-dummy-card-w: 48px;
+    --hz-dummy-card-h: 44px;
+    --hz-dummy-step: 20px;
+    --hz-side-dummy-w: 36px;
+    --hz-side-dummy-h: 40px;
+    --hz-side-dummy-step: 20px;
+  }
+  .hz-card-sm {
+    width: 44px;
+    height: 60px;
+  }
+  .hz-card-md {
+    width: 54px;
+    height: 66px;
+  }
+  .hz-card-lg {
+    width: 60px;
+    height: 82px;
+  }
+  .hz-card-arena {
+    height: clamp(46px, 43cqh, 112px);
+    width: calc(clamp(46px, 43cqh, 112px) * 0.72);
   }
 }
 

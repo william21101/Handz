@@ -17,6 +17,7 @@ import { GameTable } from '../table/GameTable';
 import { HandFan } from '../table/HandFan';
 import { PlayedCardsRow } from '../table/PlayedCardsRow';
 import { ScoringSheet } from '../table/ScoringSheet';
+import { StrainPicker } from '../table/StrainPicker';
 import { TableChatDrawer } from '../table/TableChatDrawer';
 import { TopBarHud } from '../table/TopBarHud';
 import { TutorialCoach } from '../tutorial/TutorialCoach';
@@ -477,10 +478,13 @@ describe('HandFan tap-to-confirm and trump sorting', () => {
     const aceHearts = screen.getByRole('button', { name: 'Ace of Hearts (playable)' });
     const kingSpades = screen.getByRole('button', { name: 'King of Spades (playable)' });
 
-    // First tap selects without playing
+    // First tap selects without playing, and cue pill clears lifted card (z-50 + mb-5)
     fireEvent.click(aceHearts);
     expect(onPlayCard).not.toHaveBeenCalled();
-    expect(screen.getByTestId('tap-to-confirm-cue').textContent).toContain('Tap again to play');
+    const cue = screen.getByTestId('tap-to-confirm-cue');
+    expect(cue.textContent).toContain('Tap again to play');
+    expect(cue.className).toContain('z-50');
+    expect(cue.className).toContain('mb-5');
 
     // Tapping a different card switches selection without playing
     fireEvent.click(kingSpades);
@@ -526,6 +530,44 @@ describe('HandFan tap-to-confirm and trump sorting', () => {
     const suits = buttons.map((b) => b.getAttribute('data-suit'));
     // Hearts trump -> H (red), S (black), D (red), C (black)
     expect(suits).toEqual(['H', 'S', 'D', 'C']);
+  });
+
+  it('uses mobile overlap spacing that preserves rank 10 readability on 13-card hands', () => {
+    const fullHand: Card[] = [
+      { suit: 'S', rank: 14 },
+      { suit: 'S', rank: 10 },
+      { suit: 'S', rank: 7 },
+      { suit: 'S', rank: 3 },
+      { suit: 'H', rank: 13 },
+      { suit: 'H', rank: 10 },
+      { suit: 'H', rank: 5 },
+      { suit: 'D', rank: 12 },
+      { suit: 'D', rank: 10 },
+      { suit: 'D', rank: 4 },
+      { suit: 'C', rank: 11 },
+      { suit: 'C', rank: 10 },
+      { suit: 'C', rank: 2 },
+    ];
+    const { container } = render(
+      <HandFan
+        cards={fullHand}
+        legalCards={fullHand}
+        isActiveTurn
+        fourColorDeck={false}
+        onPlayCard={() => {}}
+      />,
+    );
+
+    const overlappedCardWrappers = Array.from(
+      container.querySelectorAll('[class*="-ml-[29px]"]'),
+    );
+    expect(overlappedCardWrappers).toHaveLength(9);
+    // Mobile base overlap must not be -ml-[34px] (md:-ml-[34px] is desktop-only)
+    expect(
+      overlappedCardWrappers.some((el) => el.classList.contains('-ml-[34px]')),
+    ).toBe(false);
+    const suitGapWrappers = container.querySelectorAll('[class*="-ml-[27px]"]');
+    expect(suitGapWrappers.length).toBe(3);
   });
 });
 
@@ -1204,6 +1246,79 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     }
   });
 
+  it('does not create AudioContext before a user gesture when userActivation is inactive, and unlocks after pointerdown', async () => {
+    const startMock = vi.fn();
+    const stopMock = vi.fn();
+    const fakeCtx = {
+      state: 'running' as AudioContextState,
+      currentTime: 0.25,
+      destination: {},
+      resume: vi.fn(),
+      createOscillator: vi.fn(() => ({
+        type: 'sine',
+        frequency: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        start: startMock,
+        stop: stopMock,
+      })),
+      createGain: vi.fn(() => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      })),
+    };
+
+    const audioCtor = vi.fn(() => fakeCtx);
+    const originalAudioContext = window.AudioContext;
+    const originalUserActivation = Object.getOwnPropertyDescriptor(
+      navigator,
+      'userActivation',
+    );
+    vi.resetModules();
+    Object.defineProperty(window, 'AudioContext', {
+      configurable: true,
+      writable: true,
+      value: audioCtor,
+    });
+    Object.defineProperty(navigator, 'userActivation', {
+      configurable: true,
+      value: { hasBeenActive: false, isActive: false },
+    });
+
+    try {
+      const freshSound = await import('../../utils/sound');
+      freshSound.playBidSound();
+      expect(audioCtor).not.toHaveBeenCalled();
+      expect(startMock).not.toHaveBeenCalled();
+
+      // First user gesture unlocks AudioContext creation & playback
+      fireEvent.pointerDown(window);
+      freshSound.playBidSound();
+      expect(audioCtor).toHaveBeenCalledTimes(1);
+      expect(startMock).toHaveBeenCalledTimes(1);
+      expect(stopMock).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'AudioContext', {
+        configurable: true,
+        writable: true,
+        value: originalAudioContext,
+      });
+      if (originalUserActivation) {
+        Object.defineProperty(navigator, 'userActivation', originalUserActivation);
+      } else {
+        delete (navigator as { userActivation?: unknown }).userActivation;
+      }
+      vi.resetModules();
+    }
+  });
+
   it('TableChatDrawer uses accurate chat status copy without assuming table visibility', () => {
     const { rerender } = render(
       <TableChatDrawer
@@ -1262,7 +1377,7 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     expect(document.activeElement).toBe(settingsBtn);
   });
 
-  it('TutorialCoach anchors below top HUD on mobile (not overlapping HandFan) and supports collapse/expand', () => {
+  it('TutorialCoach avoids occluding Dummy on mobile and HandFan on desktop, and supports collapse/expand everywhere', () => {
     const firstStep = TUTORIAL_LESSONS[0]!.steps[0]!;
     const { rerender } = render(
       <TutorialCoach
@@ -1276,18 +1391,23 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
       />,
     );
 
+    // Lesson 1 has open Dummy cards -> mobile anchors below Dummy; desktop anchors top-right (above HandFan)
     const coachWrapper = screen.getByTestId('tutorial-coach');
-    expect(coachWrapper.className).toContain('top-[6.25rem]');
+    expect(coachWrapper.getAttribute('data-mobile-anchor')).toBe('below-dummy');
+    expect(coachWrapper.className).toContain('top-[13.25rem]');
     expect(coachWrapper.className).toContain('bottom-auto');
-    expect(coachWrapper.className).toContain('sm:top-auto');
-    expect(coachWrapper.className).toContain('sm:bottom-5');
-    expect(coachWrapper.className).not.toContain('bottom-3');
+    expect(coachWrapper.className).toContain('sm:top-[4.25rem]');
+    expect(coachWrapper.className).toContain('sm:right-4');
+    expect(coachWrapper.className).toContain('sm:bottom-auto');
+    expect(coachWrapper.className).not.toContain('sm:bottom-5');
 
+    // Collapse/expand toggle is available on both mobile and desktop (not sm:hidden)
     const toggleBtn = screen.getByTestId('tutorial-coach-toggle');
+    expect(toggleBtn.className).not.toContain('sm:hidden');
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText(firstStep.instruction)).toBeTruthy();
 
-    // Collapse on mobile
+    // Collapse
     fireEvent.click(toggleBtn);
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText(firstStep.instruction)).toBeNull();
@@ -1313,6 +1433,68 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     );
     expect(screen.getByTestId('tutorial-coach-toggle').getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /Continue|Next/i })).toBeTruthy();
+
+    // Lesson 3 Step 2 (Dummy's turn) -> anchors at bottom on mobile so playable Dummy cards stay uncovered
+    rerender(
+      <TutorialCoach
+        lessonIndex={2}
+        stepIndex={1}
+        status="prompt"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+    const dummyTurnWrapper = screen.getByTestId('tutorial-coach');
+    expect(dummyTurnWrapper.getAttribute('data-mobile-anchor')).toBe('bottom');
+    expect(dummyTurnWrapper.className).toContain('bottom-3');
+    expect(dummyTurnWrapper.className).toContain('top-auto');
+
+    // Lesson 5 (bidding, no open Dummy) -> anchors below TopBarHud on mobile and top-right on desktop
+    rerender(
+      <TutorialCoach
+        lessonIndex={4}
+        stepIndex={0}
+        status="prompt"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+    const biddingWrapper = screen.getByTestId('tutorial-coach');
+    expect(biddingWrapper.getAttribute('data-mobile-anchor')).toBe('top');
+    expect(biddingWrapper.className).toContain('top-[6.25rem]');
+    expect(biddingWrapper.className).toContain('sm:top-[4.25rem]');
+  });
+
+  it('StrainPicker renders NT label once without duplicating NT on the No Trump button', () => {
+    const onChooseStrain = vi.fn();
+    render(
+      <StrainPicker
+        highestBid={{ seat: 'S', level: 2, doubled: 'none' }}
+        currentTurn="S"
+        canAct
+        yourHand={[
+          { suit: 'S', rank: 14 },
+          { suit: 'S', rank: 13 },
+          { suit: 'H', rank: 12 },
+          { suit: 'D', rank: 10 },
+        ]}
+        seats={SEATS_FIXTURE}
+        fourColorDeck={false}
+        onChooseStrain={onChooseStrain}
+      />,
+    );
+
+    const ntBtn = screen.getByRole('button', { name: 'Choose No Trump' });
+    expect(ntBtn.textContent?.trim()).toBe('NT');
+    const spadesBtn = screen.getByRole('button', { name: 'Choose Spades' });
+    expect(spadesBtn.textContent?.trim()).toBe('2');
+
+    fireEvent.click(ntBtn);
+    expect(onChooseStrain).toHaveBeenCalledWith('NT');
   });
 
   it('GameTable plays Trick 13 win sound and avoids remounting PlayedCardsRow when seed transitions null -> integer at scored', () => {
@@ -1445,5 +1627,102 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     expect(screen.queryByTestId('seat-offline-S')).toBeNull();
     expect(screen.getByTestId('member-offline-p2').textContent).toBe('Offline');
     expect(screen.queryByTestId('member-offline-p1')).toBeNull();
+  });
+
+  it('GameTable renders opponent dummy cards in BBO-style upright horizontal suit rows', () => {
+    const oppDummyCards: Card[] = [
+      { suit: 'H', rank: 14 },
+      { suit: 'H', rank: 13 },
+      { suit: 'S', rank: 12 },
+      { suit: 'C', rank: 10 },
+      { suit: 'D', rank: 7 },
+    ];
+
+    // 1. East declares 4H -> West (left seat) is Dummy, hidden before opening lead
+    const { rerender } = render(
+      <GameTable
+        view={makeBaseView({
+          viewerSeat: 'S',
+          contract: { level: 4, strain: 'H', declarer: 'E', doubled: 'none', vulnerable: false },
+          dummySeat: 'W',
+          dummyHand: null,
+          dummyRevealed: false,
+          currentTurn: 'S',
+        })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('side-dummy-panel-left')).toBeNull();
+    expect(screen.queryByTestId('side-dummy-panel-right')).toBeNull();
+    expect(screen.queryByTestId('side-dummy-panel-mobile')).toBeNull();
+
+    // 2. After opening lead, West (left) Dummy renders 4 upright horizontal rows (trump H on top, left-aligned)
+    rerender(
+      <GameTable
+        view={makeBaseView({
+          viewerSeat: 'S',
+          contract: { level: 4, strain: 'H', declarer: 'E', doubled: 'none', vulnerable: false },
+          dummySeat: 'W',
+          dummyHand: oppDummyCards,
+          dummyRevealed: true,
+          currentTurn: 'W',
+        })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+    const leftDummy = screen.getByTestId('side-dummy-panel-left');
+    expect(leftDummy.getAttribute('data-side-dummy-seat')).toBe('W');
+    expect(leftDummy.getAttribute('data-side-dummy-layout')).toBe('horizontal-rows');
+    expect(leftDummy.className).toContain('items-start');
+    const leftRows = Array.from(leftDummy.querySelectorAll('[data-side-dummy-suit-row]'));
+    expect(leftRows.map((el) => el.getAttribute('data-side-dummy-suit-row'))).toEqual([
+      'H',
+      'S',
+      'D',
+      'C',
+    ]);
+    expect(leftRows[0]!.className).toContain('flex-row');
+    expect(leftDummy.querySelector('[data-card="H-14"]')).toBeTruthy();
+    expect(leftDummy.querySelector('[data-testid="trump-dot"]')).toBeNull();
+    expect(leftDummy.querySelector('[data-card="S-12"]')).toBeTruthy();
+    expect(leftDummy.querySelector('[data-card="C-10"]')).toBeTruthy();
+    expect(screen.getByTestId('side-dummy-panel-mobile').querySelector('[data-card="H-14"]')).toBeTruthy();
+    expect(screen.queryByTestId('side-dummy-panel-right')).toBeNull();
+
+    // 3. West declares 4H -> East (right) Dummy renders 4 upright horizontal rows (trump H on top, right-aligned)
+    rerender(
+      <GameTable
+        view={makeBaseView({
+          viewerSeat: 'S',
+          contract: { level: 4, strain: 'H', declarer: 'W', doubled: 'none', vulnerable: false },
+          dummySeat: 'E',
+          dummyHand: oppDummyCards,
+          dummyRevealed: true,
+          currentTurn: 'E',
+        })}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+    const rightDummy = screen.getByTestId('side-dummy-panel-right');
+    expect(rightDummy.getAttribute('data-side-dummy-seat')).toBe('E');
+    expect(rightDummy.getAttribute('data-side-dummy-layout')).toBe('horizontal-rows');
+    expect(rightDummy.className).toContain('items-end');
+    const rightRows = Array.from(rightDummy.querySelectorAll('[data-side-dummy-suit-row]'));
+    expect(rightRows.map((el) => el.getAttribute('data-side-dummy-suit-row'))).toEqual([
+      'H',
+      'S',
+      'D',
+      'C',
+    ]);
+    expect(rightRows[0]!.className).toContain('flex-row');
+    expect(rightDummy.querySelector('[data-card="H-14"]')).toBeTruthy();
+    expect(rightDummy.querySelector('[data-card="D-7"]')).toBeTruthy();
+    expect(screen.queryByTestId('side-dummy-panel-left')).toBeNull();
   });
 });

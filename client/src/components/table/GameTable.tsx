@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import {
   BID_STRAIN_ORDER,
-  RANK_LABELS,
   getLevelConfig,
   makeStrainBid,
   type BidCall,
@@ -26,7 +25,7 @@ import {
   playTrickWinSound,
   playTurnPingSound,
 } from '../../utils/sound';
-import { SuitIcon } from '../cards/SuitIcon';
+import { StaticPlayingCard } from '../cards/StaticPlayingCard';
 import { Toast, type ToastTone } from '../common/Toast';
 import { AuctionHistoryPopover } from './AuctionHistoryPopover';
 import { BiddingDock } from './BiddingDock';
@@ -45,6 +44,8 @@ import { TableChatDrawer } from './TableChatDrawer';
 import { TopBarHud } from './TopBarHud';
 import { TurnBanner } from './TurnBanner';
 import {
+  SEAT_FULL_NAMES,
+  cardKey,
   getDummySeat,
   getIllegalCardReason,
   getPartnership,
@@ -97,38 +98,76 @@ export interface GameTableProps {
 }
 
 /**
- * Compact open-dummy preview used ONLY in multiplayer when an opponent (Left or Right seat)
- * is the dummy, so defenders can cleanly see dummy's revealed cards without crowding the arena.
+ * BBO-style visual open-dummy cards for side opponents (Left or Right seat):
+ * 4 upright horizontal overlapping suit rows stacked vertically (trump on top,
+ * alternating colors in 2-color mode), left-to-right high-to-low so every rank
+ * stays effortlessly readable without head-tilting.
  */
-function SideDummyStrip({
+function SideDummyCards({
+  seat,
+  side,
   cards,
   trumpSuit,
   fourColorDeck,
+  testId,
 }: {
+  seat: Seat;
+  side: 'left' | 'right';
   cards: Card[];
   trumpSuit: Suit | null;
   fourColorDeck: boolean;
+  testId?: string;
 }) {
   const groups = groupCardsBySuit(cards, trumpSuit, fourColorDeck);
   if (groups.length === 0) return null;
+
+  const rowOverlapMargin = 'calc(var(--hz-side-dummy-step) - var(--hz-side-dummy-w))';
+
   return (
     <div
-      aria-label="Revealed dummy cards"
-      className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs sm:text-sm tabular-nums"
+      role="group"
+      aria-label={`Dummy hand (${SEAT_FULL_NAMES[seat]}, ${cards.length} remaining)`}
+      data-testid={testId}
+      data-side-dummy-seat={seat}
+      data-side-dummy-layout="horizontal-rows"
+      className={`mt-1 flex max-w-full flex-col gap-1 sm:gap-1.5 ${
+        side === 'left' ? 'items-start' : 'items-end'
+      }`}
     >
-      {groups.map((g) => (
-        <span key={g.suit} className="inline-flex items-center gap-1 font-semibold">
-          <SuitIcon
-            suit={g.suit}
-            fourColorDeck={fourColorDeck}
-            surface="ui"
-            size={13}
-          />
-          <span className="text-[var(--hz-text)]">
-            {g.cards.map((c) => RANK_LABELS[c.rank]).join(' ')}
-          </span>
-        </span>
-      ))}
+      {groups.map((group) => {
+        const isTrumpGroup = trumpSuit !== null && group.suit === trumpSuit;
+        return (
+          <div
+            key={group.suit}
+            data-side-dummy-suit-row={group.suit}
+            className="flex flex-row items-center"
+          >
+            {group.cards.map((card, idxInGroup) => (
+              <motion.div
+                key={cardKey(card)}
+                layout="position"
+                transition={{
+                  type: 'spring',
+                  stiffness: 420,
+                  damping: 30,
+                }}
+                style={{
+                  zIndex: idxInGroup + 1,
+                  marginLeft: idxInGroup > 0 ? rowOverlapMargin : undefined,
+                }}
+                className="relative shrink-0"
+              >
+                <StaticPlayingCard
+                  card={card}
+                  size="sideDummy"
+                  fourColorDeck={fourColorDeck}
+                  isTrump={isTrumpGroup}
+                />
+              </motion.div>
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -664,75 +703,81 @@ export function GameTable({
 
         {/* Middle Stage: Left Opponent | Center Arena / Auction / Scoring | Right Opponent */}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-1 sm:gap-2 lg:grid lg:grid-cols-[290px_minmax(0,1fr)_290px] lg:items-stretch lg:gap-4">
-          {/* Mobile compact opponent row (< lg) */}
-          <div className="grid w-full max-w-md shrink-0 grid-cols-2 items-start gap-1.5 lg:hidden">
-            <div className="flex min-w-0 flex-col items-start gap-1">
-              <SeatBadge
-                seat={seatMap.left}
-                info={seats[seatMap.left]}
-                cardCount={view.cardCounts[seatMap.left]}
-                isActiveTurn={
-                  view.phase !== 'scored' && view.currentTurn === seatMap.left
-                }
-                isDeclarer={declarerSeat === seatMap.left}
-                isDummy={dummySeat === seatMap.left}
-                isDealer={view.dealer === seatMap.left}
-                compact
-              />
-              {view.factSheets?.[seatMap.left] && (
-                <FactSheetPill
-                  entry={view.factSheets[seatMap.left]}
-                  flipped={view.factSheetsFlipped}
-                  fourColorDeck={prefs.fourColorDeck}
+          {/* Mobile / tablet compact opponent row (< lg) */}
+          <div className="flex w-full max-w-md shrink-0 flex-col gap-1 lg:hidden">
+            <div className="grid w-full grid-cols-2 items-start gap-1.5">
+              <div className="flex min-w-0 flex-col items-start gap-1">
+                <SeatBadge
+                  seat={seatMap.left}
+                  info={seats[seatMap.left]}
+                  cardCount={view.cardCounts[seatMap.left]}
+                  isActiveTurn={
+                    view.phase !== 'scored' && view.currentTurn === seatMap.left
+                  }
+                  isDeclarer={declarerSeat === seatMap.left}
+                  isDummy={dummySeat === seatMap.left}
+                  isDealer={view.dealer === seatMap.left}
                   compact
                 />
-              )}
-              {view.dummyRevealed &&
-                dummySeat === seatMap.left &&
-                view.dummyHand && (
-                  <SideDummyStrip
-                    cards={view.dummyHand}
-                    trumpSuit={trumpSuit}
+                {view.factSheets?.[seatMap.left] && (
+                  <FactSheetPill
+                    entry={view.factSheets[seatMap.left]}
+                    flipped={view.factSheetsFlipped}
                     fourColorDeck={prefs.fourColorDeck}
+                    compact
                   />
                 )}
+              </div>
+
+              <div className="flex min-w-0 flex-col items-end gap-1">
+                <SeatBadge
+                  seat={seatMap.right}
+                  info={seats[seatMap.right]}
+                  cardCount={view.cardCounts[seatMap.right]}
+                  isActiveTurn={
+                    view.phase !== 'scored' && view.currentTurn === seatMap.right
+                  }
+                  isDeclarer={declarerSeat === seatMap.right}
+                  isDummy={dummySeat === seatMap.right}
+                  isDealer={view.dealer === seatMap.right}
+                  compact
+                />
+                {view.factSheets?.[seatMap.right] && (
+                  <FactSheetPill
+                    entry={view.factSheets[seatMap.right]}
+                    flipped={view.factSheetsFlipped}
+                    fourColorDeck={prefs.fourColorDeck}
+                    compact
+                  />
+                )}
+              </div>
             </div>
 
-            <div className="flex min-w-0 flex-col items-end gap-1">
-              <SeatBadge
-                seat={seatMap.right}
-                info={seats[seatMap.right]}
-                cardCount={view.cardCounts[seatMap.right]}
-                isActiveTurn={
-                  view.phase !== 'scored' && view.currentTurn === seatMap.right
-                }
-                isDeclarer={declarerSeat === seatMap.right}
-                isDummy={dummySeat === seatMap.right}
-                isDealer={view.dealer === seatMap.right}
-                compact
-              />
-              {view.factSheets?.[seatMap.right] && (
-                <FactSheetPill
-                  entry={view.factSheets[seatMap.right]}
-                  flipped={view.factSheetsFlipped}
-                  fourColorDeck={prefs.fourColorDeck}
-                  compact
-                />
-              )}
-              {view.dummyRevealed &&
-                dummySeat === seatMap.right &&
-                view.dummyHand && (
-                  <SideDummyStrip
+            {view.dummyRevealed &&
+              view.dummyHand &&
+              view.dummyHand.length > 0 &&
+              (dummySeat === seatMap.left || dummySeat === seatMap.right) && (
+                <div
+                  className={`flex w-full ${
+                    dummySeat === seatMap.left
+                      ? 'justify-start'
+                      : 'justify-end'
+                  }`}
+                >
+                  <SideDummyCards
+                    seat={dummySeat}
+                    side={dummySeat === seatMap.left ? 'left' : 'right'}
                     cards={view.dummyHand}
                     trumpSuit={trumpSuit}
                     fourColorDeck={prefs.fourColorDeck}
+                    testId="side-dummy-panel-mobile"
                   />
-                )}
-            </div>
+                </div>
+              )}
           </div>
 
           {/* Desktop Left Seat (>= lg) */}
-          <div className="hidden lg:flex lg:flex-col lg:items-start lg:justify-center lg:gap-1.5">
+          <div className="hidden min-w-0 lg:flex lg:flex-col lg:items-start lg:justify-center lg:gap-1.5">
             <SeatBadge
               seat={seatMap.left}
               info={seats[seatMap.left]}
@@ -753,11 +798,15 @@ export function GameTable({
             )}
             {view.dummyRevealed &&
               dummySeat === seatMap.left &&
-              view.dummyHand && (
-                <SideDummyStrip
+              view.dummyHand &&
+              view.dummyHand.length > 0 && (
+                <SideDummyCards
+                  seat={seatMap.left}
+                  side="left"
                   cards={view.dummyHand}
                   trumpSuit={trumpSuit}
                   fourColorDeck={prefs.fourColorDeck}
+                  testId="side-dummy-panel-left"
                 />
               )}
           </div>
@@ -830,7 +879,7 @@ export function GameTable({
           )}
 
           {/* Desktop Right Seat (>= lg) */}
-          <div className="hidden lg:flex lg:flex-col lg:items-end lg:justify-center lg:gap-1.5">
+          <div className="hidden min-w-0 lg:flex lg:flex-col lg:items-end lg:justify-center lg:gap-1.5">
             <SeatBadge
               seat={seatMap.right}
               info={seats[seatMap.right]}
@@ -851,11 +900,15 @@ export function GameTable({
             )}
             {view.dummyRevealed &&
               dummySeat === seatMap.right &&
-              view.dummyHand && (
-                <SideDummyStrip
+              view.dummyHand &&
+              view.dummyHand.length > 0 && (
+                <SideDummyCards
+                  seat={seatMap.right}
+                  side="right"
                   cards={view.dummyHand}
                   trumpSuit={trumpSuit}
                   fourColorDeck={prefs.fourColorDeck}
+                  testId="side-dummy-panel-right"
                 />
               )}
           </div>
