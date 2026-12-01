@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import {
@@ -413,13 +415,15 @@ describe('Handz Multiplayer Server', () => {
       (m) => m.view.phase === 'bidding',
     );
 
-    // Anti-cheat check #1: disjoint 13-card hands, no dummy/allHands leaked
+    // Anti-cheat check #1: disjoint 13-card hands, no dummy/allHands/seed leaked during bidding
     expect(southStartView.view.yourHand).toHaveLength(13);
     expect(eastStartView.view.yourHand).toHaveLength(13);
     expect(southStartView.view.dummyHand).toBeNull();
     expect(southStartView.view.allHands).toBeNull();
+    expect(southStartView.view.seed).toBeNull();
     expect(eastStartView.view.dummyHand).toBeNull();
     expect(eastStartView.view.allHands).toBeNull();
+    expect(eastStartView.view.seed).toBeNull();
 
     const southKeys = new Set(southStartView.view.yourHand.map(cardKey));
     const eastKeys = new Set(eastStartView.view.yourHand.map(cardKey));
@@ -461,6 +465,7 @@ describe('Handz Multiplayer Server', () => {
       (m) => m.view.phase === 'choose_strain',
     );
     expect(eastChooseStrain.view.canAct).toBe(true);
+    expect(eastChooseStrain.view.seed).toBeNull();
     expect(eastChooseStrain.view.highestBid).toEqual({
       seat: 'E',
       level: 2,
@@ -474,6 +479,7 @@ describe('Handz Multiplayer Server', () => {
       'GAME_VIEW',
       (m) => m.view.phase === 'playing' && m.view.currentTurn === 'S',
     );
+    expect(southOpeningLead.view.seed).toBeNull();
     expect(southOpeningLead.view.contract).toEqual({
       level: 2,
       strain: 'S',
@@ -537,6 +543,7 @@ describe('Handz Multiplayer Server', () => {
       if (sView?.phase === 'playing' && sView.canAct && sView.legalCards.length > 0) {
         // Verify anti-cheat on every single play
         expect(sView.allHands).toBeNull();
+        expect(sView.seed).toBeNull();
         const prevCount =
           sView.completedTricksCount * 4 + sView.currentTrick.length;
         southClient.send({ type: 'PLAY_CARD', card: sView.legalCards[0]! });
@@ -553,6 +560,7 @@ describe('Handz Multiplayer Server', () => {
         eView.legalCards.length > 0
       ) {
         expect(eView.allHands).toBeNull();
+        expect(eView.seed).toBeNull();
         const prevCount =
           eView.completedTricksCount * 4 + eView.currentTrick.length;
         eastClient.send({ type: 'PLAY_CARD', card: eView.legalCards[0]! });
@@ -575,20 +583,89 @@ describe('Handz Multiplayer Server', () => {
     expect(finalSouth.phase).toBe('scored');
     expect(finalSouth.nsTricks + finalSouth.ewTricks).toBe(13);
     expect(finalSouth.score).not.toBeNull();
-    // Full 4 hands revealed ONLY once phase === 'scored'
+    // Full 4 hands and integer deal seed revealed ONLY once phase === 'scored'
     expect(finalSouth.allHands).not.toBeNull();
     expect(finalEast.allHands).not.toBeNull();
+    expect(typeof finalSouth.seed).toBe('number');
+    expect(Number.isInteger(finalSouth.seed)).toBe(true);
+    expect(finalEast.seed).toBe(finalSouth.seed);
 
-    // Test REPLAY_HAND preserves same seed and dealer
+    // Test REPLAY_HAND preserves same deal & dealer while masking seed until scored
     const originalSeed = finalSouth.seed;
     const originalDealer = finalSouth.dealer;
+    const originalSouthHand = southStartView.view.yourHand.map(cardKey);
     southClient.send({ type: 'REPLAY_HAND' });
     const replayedView = await southClient.waitForType(
       'GAME_VIEW',
-      (m) => m.view.phase === 'bidding' && m.view.seed === originalSeed,
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.dealNumber === finalSouth.dealNumber &&
+        m.view.currentTurn === originalDealer,
     );
+    expect(replayedView.view.seed).toBeNull();
     expect(replayedView.view.dealer).toBe(originalDealer);
     expect(replayedView.view.yourHand).toHaveLength(13);
+    expect(replayedView.view.yourHand.map(cardKey)).toEqual(originalSouthHand);
+
+    // Finish the replayed hand and confirm originalSeed is revealed again at 'scored'
+    southClient.send({ type: 'MAKE_BID', bid: '1' });
+    await eastClient.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'E',
+    );
+    eastClient.send({ type: 'MAKE_BID', bid: 'P' });
+    const southChooseReplayStrain = await southClient.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain' && m.view.currentTurn === 'S',
+    );
+    expect(southChooseReplayStrain.view.seed).toBeNull();
+    southClient.send({ type: 'CHOOSE_STRAIN', strain: 'NT' });
+
+    let replayFinished = false;
+    let replaySteps = 0;
+    while (!replayFinished && replaySteps < 200) {
+      replaySteps++;
+      const sView = southClient.latestGameView();
+      const eView = eastClient.latestGameView();
+      if (sView?.phase === 'scored' && eView?.phase === 'scored') {
+        replayFinished = true;
+        break;
+      }
+      if (sView?.phase === 'playing' && sView.canAct && sView.legalCards.length > 0) {
+        expect(sView.seed).toBeNull();
+        const prevCount =
+          sView.completedTricksCount * 4 + sView.currentTrick.length;
+        southClient.send({ type: 'PLAY_CARD', card: sView.legalCards[0]! });
+        await southClient.waitForType(
+          'GAME_VIEW',
+          (m) =>
+            m.view.phase === 'scored' ||
+            m.view.completedTricksCount * 4 + m.view.currentTrick.length >
+              prevCount,
+        );
+      } else if (
+        eView?.phase === 'playing' &&
+        eView.canAct &&
+        eView.legalCards.length > 0
+      ) {
+        expect(eView.seed).toBeNull();
+        const prevCount =
+          eView.completedTricksCount * 4 + eView.currentTrick.length;
+        eastClient.send({ type: 'PLAY_CARD', card: eView.legalCards[0]! });
+        await eastClient.waitForType(
+          'GAME_VIEW',
+          (m) =>
+            m.view.phase === 'scored' ||
+            m.view.completedTricksCount * 4 + m.view.currentTrick.length >
+              prevCount,
+        );
+      } else {
+        await delay(15);
+      }
+    }
+    expect(replayFinished).toBe(true);
+    expect(southClient.latestGameView()?.seed).toBe(originalSeed);
+    expect(eastClient.latestGameView()?.seed).toBe(originalSeed);
 
     // Test NEXT_HAND rotates dealer clockwise (S -> W) and increments dealNumber
     southClient.send({ type: 'NEXT_HAND' });
@@ -597,6 +674,7 @@ describe('Handz Multiplayer Server', () => {
       (m) => m.view.dealNumber === replayedView.view.dealNumber + 1,
     );
     expect(nextHandView.view.dealer).toBe('W');
+    expect(nextHandView.view.seed).toBeNull();
   });
 
   // ==========================================================================
@@ -2471,6 +2549,850 @@ describe('Handz Multiplayer Server', () => {
       expect(corsRes.headers.get('content-security-policy')).not.toBeNull();
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // ==========================================================================
+  // 23. Live GAME_VIEW Masks Deal Seed Until Scored (Players & Spectators)
+  // ==========================================================================
+  it('hides deal seed in live GAME_VIEW across bidding, choose_strain, and playing for players and spectators, revealing it only at scored', async () => {
+    const FIXED_SEED = 424242;
+    const laydownHands = (): Record<Seat, Card[]> => ({
+      S: RANKS.map((rank) => ({ suit: 'S', rank })),
+      N: RANKS.map((rank) => ({ suit: 'H', rank })),
+      E: RANKS.map((rank) => ({ suit: 'D', rank })),
+      W: RANKS.map((rank) => ({ suit: 'C', rank })),
+    });
+
+    const { info } = await bootServer({
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 5,
+      trickCompleteDelayMs: 5,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          seed: FIXED_SEED,
+          hands: laydownHands(),
+        }),
+    });
+
+    const host = await connectClient(info.wsUrl);
+    const spectator = await connectClient(info.wsUrl);
+
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SeedHost',
+      mode: 'bidding',
+      visibility: 'private',
+    });
+    const hostSession = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    spectator.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSession.roomCode,
+      nickname: 'SeedSpec',
+    });
+    await spectator.waitForType('SESSION_READY');
+    await spectator.waitForType('ROOM_STATE');
+
+    // Start bidding hand -> seed is null for both player and spectator
+    host.send({ type: 'START_GAME' });
+    const hostBidView = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+    const specBidView = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding',
+    );
+    expect(hostBidView.view.seed).toBeNull();
+    expect(specBidView.view.seed).toBeNull();
+
+    // Host bids 1 -> bots pass -> choose_strain still hides seed
+    host.send({ type: 'MAKE_BID', bid: '1' });
+    const hostStrainView = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain',
+    );
+    const specStrainView = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain',
+    );
+    expect(hostStrainView.view.seed).toBeNull();
+    expect(specStrainView.view.seed).toBeNull();
+
+    // Host chooses Spades -> playing phase hides seed while tricks are in progress
+    host.send({ type: 'CHOOSE_STRAIN', strain: 'S' });
+    const dummyTurn = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.currentTurn === 'N' &&
+        m.view.currentTrick.length === 1,
+    );
+    expect(dummyTurn.view.seed).toBeNull();
+    const specPlayingView = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'playing' && m.view.currentTrick.length === 1,
+    );
+    expect(specPlayingView.view.seed).toBeNull();
+
+    // Complete Trick 1 and claim remaining tricks -> scored reveals exact integer seed
+    host.send({ type: 'PLAY_CARD', card: dummyTurn.view.legalCards[0]! });
+    const southTurn = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'playing' &&
+        m.view.currentTurn === 'S' &&
+        m.view.currentTrick.length === 3,
+    );
+    expect(southTurn.view.seed).toBeNull();
+    host.send({ type: 'PLAY_CARD', card: southTurn.view.legalCards[0]! });
+    await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.completedTricksCount === 1 &&
+        m.view.currentTrick.length === 0 &&
+        m.view.canClaimRemaining === true,
+    );
+
+    host.send({ type: 'CLAIM_TRICKS' });
+    const hostScored = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'scored',
+    );
+    const specScored = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'scored',
+    );
+    expect(hostScored.view.seed).toBe(FIXED_SEED);
+    expect(specScored.view.seed).toBe(FIXED_SEED);
+
+    // REPLAY_HAND masks seed again during live play
+    host.send({ type: 'REPLAY_HAND' });
+    const hostReplay = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding',
+    );
+    const specReplay = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding',
+    );
+    expect(hostReplay.view.seed).toBeNull();
+    expect(specReplay.view.seed).toBeNull();
+  });
+
+  // ==========================================================================
+  // 24. Host Disconnect Auto-Transfer After Grace Period
+  // ==========================================================================
+  it('auto-transfers host after hostDisconnectGraceMs, cancels transfer on host reconnect, and starts timer when a member joins while host is offline', async () => {
+    const { info } = await bootServer({
+      hostDisconnectGraceMs: 80,
+    });
+
+    const lobbyWatcher = await connectClient(info.wsUrl);
+    lobbyWatcher.send({ type: 'SUBSCRIBE_LOBBY' });
+    await lobbyWatcher.waitForType('LOBBY_ROOMS');
+
+    // (1) Host disconnects while guest is connected -> transfers after grace period
+    const host = await connectClient(info.wsUrl);
+    const guest = await connectClient(info.wsUrl);
+
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'OrigHost',
+      mode: 'quick',
+      visibility: 'public',
+    });
+    const hostSession = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    guest.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSession.roomCode,
+      nickname: 'GuestTwo',
+    });
+    const guestSession = await guest.waitForType('SESSION_READY');
+    await guest.waitForType('ROOM_STATE');
+
+    await host.close();
+
+    // Immediately on disconnect, host has NOT transferred yet
+    const disconnectState = await guest.waitForType(
+      'ROOM_STATE',
+      (m) =>
+        m.room.members.some(
+          (mem) => mem.playerId === hostSession.playerId && mem.connected === false,
+        ),
+    );
+    expect(disconnectState.room.hostId).toBe(hostSession.playerId);
+
+    // After hostDisconnectGraceMs, guest becomes host, lobby updates, and system chat emits
+    const transferredState = await guest.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.hostId === guestSession.playerId,
+    );
+    expect(transferredState.room.hostId).toBe(guestSession.playerId);
+    expect(
+      transferredState.room.members.find((m) => m.playerId === guestSession.playerId)
+        ?.isHost,
+    ).toBe(true);
+
+    const transferChat = await guest.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text === 'OrigHost disconnected — GuestTwo is now the host.',
+    );
+    expect(transferChat.message.kind).toBe('system');
+
+    const lobbyUpdated = await lobbyWatcher.waitForType(
+      'LOBBY_ROOMS',
+      (m) =>
+        m.rooms.some(
+          (r) => r.code === hostSession.roomCode && r.hostNickname === 'GuestTwo',
+        ),
+    );
+    expect(lobbyUpdated.rooms[0]?.hostNickname).toBe('GuestTwo');
+
+    // (2) Host disconnects and reconnects before grace expires -> timer cancelled, host kept
+    const host2 = await connectClient(info.wsUrl);
+    const guest2 = await connectClient(info.wsUrl);
+    host2.send({
+      type: 'CREATE_ROOM',
+      nickname: 'QuickReconnectHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const host2Session = await host2.waitForType('SESSION_READY');
+    await host2.waitForType('ROOM_STATE');
+
+    guest2.send({
+      type: 'JOIN_ROOM',
+      roomCode: host2Session.roomCode,
+      nickname: 'GuestStay',
+    });
+    await guest2.waitForType('SESSION_READY');
+    await guest2.waitForType('ROOM_STATE');
+
+    await host2.close();
+    await guest2.waitForType(
+      'ROOM_STATE',
+      (m) =>
+        m.room.members.some(
+          (mem) => mem.playerId === host2Session.playerId && mem.connected === false,
+        ),
+    );
+
+    // Reconnect well before 80ms grace period
+    const host2Back = await connectClient(info.wsUrl);
+    host2Back.send({
+      type: 'RECONNECT_ROOM',
+      roomCode: host2Session.roomCode,
+      sessionToken: host2Session.sessionToken,
+    });
+    await host2Back.waitForType('SESSION_READY');
+    await host2Back.waitForType('ROOM_STATE');
+
+    // Wait well past grace period to confirm no transfer occurs
+    await delay(140);
+    expect(guest2.latestRoomState()?.hostId).toBe(host2Session.playerId);
+    expect(
+      guest2
+        .chatMessages()
+        .some((m) => m.text.includes('is now the host.')),
+    ).toBe(false);
+
+    // (3) Host disconnects while alone, then a new member joins while host is offline -> grace timer starts & transfers
+    const host3 = await connectClient(info.wsUrl);
+    host3.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SoloOfflineHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const host3Session = await host3.waitForType('SESSION_READY');
+    await host3.waitForType('ROOM_STATE');
+
+    await host3.close();
+    await delay(25);
+
+    const lateJoiner = await connectClient(info.wsUrl);
+    lateJoiner.send({
+      type: 'JOIN_ROOM',
+      roomCode: host3Session.roomCode,
+      nickname: 'LateHost',
+    });
+    const lateSession = await lateJoiner.waitForType('SESSION_READY');
+    await lateJoiner.waitForType('ROOM_STATE');
+
+    const lateTransferred = await lateJoiner.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.hostId === lateSession.playerId,
+    );
+    expect(lateTransferred.room.hostId).toBe(lateSession.playerId);
+    await lateJoiner.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text === 'SoloOfflineHost disconnected — LateHost is now the host.',
+    );
+  });
+
+  // ==========================================================================
+  // 25. Stale Disconnected Member Eviction & ROOM_FULL Prevention
+  // ==========================================================================
+  it('evicts oldest disconnected unseated spectator to prevent ROOM_FULL and evicts stale disconnected members during evictIdleRooms', async () => {
+    const { server, info } = await bootServer({
+      maxConnectionsPerIp: 40,
+      disconnectedMemberTtlMs: 60,
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 5,
+    });
+
+    // Part 1: Capacity eviction on JOIN_ROOM at MAX_MEMBERS_PER_ROOM (16)
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'CapHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    const hostSession = await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    const spectators: Array<{ client: TestWsClient; token: string; playerId: string }> =
+      [];
+    for (let i = 0; i < 15; i++) {
+      const spec = await connectClient(info.wsUrl);
+      spec.send({
+        type: 'JOIN_ROOM',
+        roomCode: hostSession.roomCode,
+        nickname: `Spec${i}`,
+      });
+      const sess = await spec.waitForType('SESSION_READY');
+      await spec.waitForType('ROOM_STATE');
+      spectators.push({
+        client: spec,
+        token: sess.sessionToken,
+        playerId: sess.playerId,
+      });
+    }
+
+    // Room has 16 connected members -> 17th player rejected with ROOM_FULL
+    const newcomer = await connectClient(info.wsUrl);
+    newcomer.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSession.roomCode,
+      nickname: 'Player17',
+    });
+    expect((await newcomer.waitForType('ERROR')).code).toBe('ROOM_FULL');
+
+    // Disconnect Spec0 first (oldest), then Spec1
+    await spectators[0]!.client.close();
+    await host.waitForType(
+      'ROOM_STATE',
+      (m) =>
+        m.room.members.some(
+          (mem) =>
+            mem.playerId === spectators[0]!.playerId && mem.connected === false,
+        ),
+    );
+    await delay(15);
+    await spectators[1]!.client.close();
+    await host.waitForType(
+      'ROOM_STATE',
+      (m) =>
+        m.room.members.some(
+          (mem) =>
+            mem.playerId === spectators[1]!.playerId && mem.connected === false,
+        ),
+    );
+
+    // Now Player17 joins cleanly by evicting oldest disconnected unseated spectator (Spec0)
+    newcomer.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSession.roomCode,
+      nickname: 'Player17',
+    });
+    const p17Session = await newcomer.waitForType('SESSION_READY');
+    const p17Room = await newcomer.waitForType('ROOM_STATE');
+    expect(p17Session.roomCode).toBe(hostSession.roomCode);
+    expect(p17Room.room.members).toHaveLength(16);
+    expect(
+      p17Room.room.members.some((m) => m.playerId === spectators[0]!.playerId),
+    ).toBe(false);
+    expect(
+      p17Room.room.members.some((m) => m.playerId === spectators[1]!.playerId),
+    ).toBe(true);
+
+    // Evicted Spec0 token is invalidated
+    const spec0Retry = await connectClient(info.wsUrl);
+    spec0Retry.send({
+      type: 'RECONNECT_ROOM',
+      roomCode: hostSession.roomCode,
+      sessionToken: spectators[0]!.token,
+    });
+    expect((await spec0Retry.waitForType('ERROR')).code).toBe('INVALID_SESSION');
+
+    // Part 2: evictIdleRooms evicts stale seated members (waiting -> open; playing -> bot sub-in; 0 members -> close)
+    const lobbyWatcher = await connectClient(info.wsUrl);
+    lobbyWatcher.send({ type: 'SUBSCRIBE_LOBBY' });
+    await lobbyWatcher.waitForType('LOBBY_ROOMS');
+
+    const hostWait = await connectClient(info.wsUrl);
+    const guestWait = await connectClient(info.wsUrl);
+    hostWait.send({
+      type: 'CREATE_ROOM',
+      nickname: 'EvictHost',
+      mode: 'bidding',
+      visibility: 'public',
+    });
+    const waitRoomSess = await hostWait.waitForType('SESSION_READY');
+    await hostWait.waitForType('ROOM_STATE');
+
+    guestWait.send({
+      type: 'JOIN_ROOM',
+      roomCode: waitRoomSess.roomCode,
+      nickname: 'WaitGuest',
+    });
+    const waitGuestSess = await guestWait.waitForType('SESSION_READY');
+    await guestWait.waitForType('ROOM_STATE');
+    guestWait.send({ type: 'TAKE_SEAT', seat: 'E' });
+    await guestWait.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'E');
+
+    // Disconnect in waiting lobby -> after TTL, evictIdleRooms reopens seat E
+    await guestWait.close();
+    await hostWait.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.seats.E.connected === false,
+    );
+    await delay(80);
+    server.roomManager.evictIdleRooms();
+
+    const afterWaitEvict = await hostWait.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.seats.E.type === 'open',
+    );
+    expect(
+      afterWaitEvict.room.members.some(
+        (m) => m.playerId === waitGuestSess.playerId,
+      ),
+    ).toBe(false);
+
+    // Join a seated player, start game, disconnect on their turn -> evictIdleRooms subs bot & advances auction!
+    const guestPlay = await connectClient(info.wsUrl);
+    guestPlay.send({
+      type: 'JOIN_ROOM',
+      roomCode: waitRoomSess.roomCode,
+      nickname: 'PlayGuest',
+    });
+    await guestPlay.waitForType('SESSION_READY');
+    await guestPlay.waitForType('ROOM_STATE');
+    guestPlay.send({ type: 'TAKE_SEAT', seat: 'E' });
+    await guestPlay.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'E');
+
+    hostWait.send({ type: 'START_GAME' });
+    await hostWait.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'S',
+    );
+    hostWait.send({ type: 'MAKE_BID', bid: '1' });
+    await hostWait.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.currentTurn === 'E',
+    );
+
+    await guestPlay.close();
+    await hostWait.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.seats.E.connected === false,
+    );
+    await delay(80);
+    server.roomManager.evictIdleRooms();
+
+    // Bot takes over seat E and passes -> South enters choose_strain!
+    const afterSubRoom = await hostWait.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.seats.E.type === 'bot',
+    );
+    expect(afterSubRoom.room.seats.E.type).toBe('bot');
+    const chooseStrain = await hostWait.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'choose_strain' && m.view.currentTurn === 'S',
+    );
+    expect(chooseStrain.view.highestBid?.seat).toBe('S');
+
+    // Last member disconnects -> after TTL, room closes and disappears from public lobby
+    await hostWait.close();
+    await delay(80);
+    const closedCount = server.roomManager.evictIdleRooms();
+    expect(closedCount).toBe(1);
+    const lobbyAfterClose = await lobbyWatcher.waitForType(
+      'LOBBY_ROOMS',
+      (m) => !m.rooms.some((r) => r.code === waitRoomSess.roomCode),
+    );
+    expect(
+      lobbyAfterClose.rooms.some((r) => r.code === waitRoomSess.roomCode),
+    ).toBe(false);
+  });
+
+  // ==========================================================================
+  // 26. Quick Play Bot-Declarer Transfer to Human Partner (North)
+  // ==========================================================================
+  it('transfers bot South declarer to human North in Quick Play on START_GAME, REPLAY_HAND, and NEXT_HAND', async () => {
+    const laydownHands = (): Record<Seat, Card[]> => ({
+      S: RANKS.map((rank) => ({ suit: 'S', rank })),
+      N: RANKS.map((rank) => ({ suit: 'H', rank })),
+      E: RANKS.map((rank) => ({ suit: 'D', rank })),
+      W: RANKS.map((rank) => ({ suit: 'C', rank })),
+    });
+
+    const { info } = await bootServer({
+      botMoveDelayMs: 5,
+      trickCompleteDelayMs: 5,
+      createGameFn: (opts) =>
+        createGame({
+          ...opts,
+          hands: laydownHands(),
+        }),
+    });
+
+    const host = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'NorthHuman',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    await host.waitForType('SESSION_READY');
+    await host.waitForType('ROOM_STATE');
+
+    // Move host from S to N so S is open (becomes Bot South on START_GAME)
+    host.send({ type: 'TAKE_SEAT', seat: 'N' });
+    const movedRoom = await host.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.yourSeat === 'N' && m.room.seats.S.type === 'open',
+    );
+    expect(movedRoom.room.seats.N.type).toBe('human');
+
+    // START_GAME -> Quick Play auto-contract assigns S, transferred immediately to human N!
+    host.send({ type: 'START_GAME' });
+    const startView = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.dealNumber === 1 && m.view.phase === 'playing',
+    );
+    expect(startView.view.contract?.declarer).toBe('N');
+    expect(startView.view.dummySeat).toBe('S');
+
+    const startHandoffChat = await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text ===
+          'NorthHuman (North) took over as declarer from partner Bot (South).',
+    );
+    expect(startHandoffChat.message.kind).toBe('system');
+
+    // Opening lead comes from East (left of North), then dummy South is controlled by North!
+    const dummyTurn = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.currentTurn === 'S' &&
+        m.view.currentTrick.length === 1,
+    );
+    expect(dummyTurn.view.currentTrick[0]?.seat).toBe('E');
+    expect(dummyTurn.view.activeControlSeat).toBe('N');
+    expect(dummyTurn.view.canAct).toBe(true);
+
+    // REPLAY_HAND also transfers declarer to human North
+    host.send({ type: 'REPLAY_HAND' });
+    const replayView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.phase === 'playing' &&
+        m.view.currentTrick.length === 0 &&
+        m.view.completedTricksCount === 0,
+    );
+    expect(replayView.view.contract?.declarer).toBe('N');
+    expect(replayView.view.dummySeat).toBe('S');
+    await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text ===
+          'NorthHuman (North) took over as declarer from partner Bot (South).',
+    );
+
+    // NEXT_HAND also transfers declarer to human North
+    host.send({ type: 'NEXT_HAND' });
+    const nextView = await host.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.dealNumber === 2 && m.view.phase === 'playing',
+    );
+    expect(nextView.view.contract?.declarer).toBe('N');
+    expect(nextView.view.dummySeat).toBe('S');
+    await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text ===
+          'NorthHuman (North) took over as declarer from partner Bot (South).',
+    );
+  });
+
+  // ==========================================================================
+  // 27. 4-Bot Table With Spectator Bids Without Freezing & Caps Redeals at 5
+  // ==========================================================================
+  it('allows a 4-bot table with spectator to bid and finish a hand, while capping consecutive all-bot redeals at 5', async () => {
+    // Part 1: 4 bots with a bidding strategy complete auction and play to scored
+    const openingBidderBot: BotStrategy = {
+      ...baselineBot,
+      name: 'opening-bidder-test',
+      chooseBid: (view) => (view.highestBid === null ? '1' : 'P'),
+      chooseStrain: () => 'NT',
+    };
+
+    const { info: bidInfo } = await bootServer({
+      botStrategy: openingBidderBot,
+      botMoveDelayMs: 2,
+      trickCompleteDelayMs: 2,
+    });
+
+    const specHost = await connectClient(bidInfo.wsUrl);
+    specHost.send({
+      type: 'CREATE_ROOM',
+      nickname: 'SpecHost',
+      mode: 'bidding',
+      visibility: 'private',
+    });
+    await specHost.waitForType('SESSION_READY');
+    await specHost.waitForType('ROOM_STATE');
+
+    // Host vacates seat -> all 4 seats become bots on START_GAME
+    specHost.send({ type: 'LEAVE_SEAT' });
+    await specHost.waitForType('ROOM_STATE', (m) => m.room.yourSeat === null);
+
+    specHost.send({ type: 'START_GAME' });
+    const startedRoom = await specHost.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.status === 'playing',
+    );
+    expect(startedRoom.room.seats.N.type).toBe('bot');
+    expect(startedRoom.room.seats.E.type).toBe('bot');
+    expect(startedRoom.room.seats.S.type).toBe('bot');
+    expect(startedRoom.room.seats.W.type).toBe('bot');
+
+    // Bots bid, choose NT, play all 13 tricks, and reach 'scored' without freezing
+    const scoredView = await specHost.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'scored',
+      6000,
+    );
+    expect(scoredView.view.contract?.strain).toBe('NT');
+    expect(scoredView.view.nsTricks + scoredView.view.ewTricks).toBe(13);
+    expect(scoredView.view.seed).toEqual(expect.any(Number));
+
+    // Part 2: 4 pass-only bots cap consecutive redeals at 5 instead of looping infinitely
+    const { info: passInfo } = await bootServer({
+      botStrategy: passOnlyBot,
+      botMoveDelayMs: 2,
+      trickCompleteDelayMs: 2,
+    });
+
+    const passSpecHost = await connectClient(passInfo.wsUrl);
+    passSpecHost.send({
+      type: 'CREATE_ROOM',
+      nickname: 'PassSpecHost',
+      mode: 'bidding',
+      visibility: 'private',
+    });
+    await passSpecHost.waitForType('SESSION_READY');
+    await passSpecHost.waitForType('ROOM_STATE');
+
+    passSpecHost.send({ type: 'LEAVE_SEAT' });
+    await passSpecHost.waitForType('ROOM_STATE', (m) => m.room.yourSeat === null);
+
+    passSpecHost.send({ type: 'START_GAME' });
+    const cappedDeal = await passSpecHost.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.phase === 'bidding' && m.view.dealNumber === 6,
+      4000,
+    );
+    expect(cappedDeal.view.dealNumber).toBe(6);
+
+    const pauseChat = await passSpecHost.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text.includes('5 consecutive passed-out deals'),
+    );
+    expect(pauseChat.message.kind).toBe('system');
+
+    // Wait well past botMoveDelayMs and verify redeals stopped at Deal #6
+    await delay(80);
+    expect(passSpecHost.latestGameView()?.dealNumber).toBe(6);
+
+    // Spectator taking a seat mid-game resets the counter and resumes bidding
+    passSpecHost.send({ type: 'TAKE_SEAT', seat: 'S' });
+    await passSpecHost.waitForType(
+      'ROOM_STATE',
+      (m) => m.room.yourSeat === 'S' && m.room.seats.S.type === 'human',
+    );
+    const humanTurn = await passSpecHost.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.phase === 'bidding' &&
+        m.view.currentTurn === 'S' &&
+        m.view.canAct === true,
+    );
+    expect(humanTurn.view.canAct).toBe(true);
+  });
+
+  // ==========================================================================
+  // 28. Production WS/CORS Same-Origin Hardening & HTTP Compression
+  // ==========================================================================
+  it('rejects cross-origin WS upgrades in production when ALLOWED_ORIGIN is unset and compresses static assets with gzip/br', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAllowedOrigin = process.env.ALLOWED_ORIGIN;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handz-prod-'));
+
+    const expectWsStatus = (
+      wsUrl: string,
+      headers?: Record<string, string>,
+    ): Promise<number> =>
+      new Promise<number>((resolve, reject) => {
+        const ws = new WebSocket(wsUrl, headers ? { headers } : undefined);
+        ws.once('unexpected-response', (_req, res) => {
+          ws.terminate();
+          resolve(res.statusCode ?? 0);
+        });
+        ws.once('open', () => {
+          ws.terminate();
+          reject(new Error('Expected WS upgrade rejection, but socket opened'));
+        });
+        ws.once('error', () => {
+          // expected after unexpected-response
+        });
+      });
+
+    const rawGet = (
+      urlStr: string,
+      headers: Record<string, string>,
+    ): Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: Buffer;
+    }> =>
+      new Promise((resolve, reject) => {
+        const req = http.get(urlStr, { headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+        });
+        req.on('error', reject);
+      });
+
+    try {
+      await fs.mkdir(path.join(tmpDir, 'assets'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'index.html'),
+        '<!doctype html><html><body>Handz Prod</body></html>',
+      );
+      const largeAssetPayload = `console.log("${'handz-bridge-'.repeat(250)}");`;
+      await fs.writeFile(
+        path.join(tmpDir, 'assets', 'bundle-prod.js'),
+        largeAssetPayload,
+      );
+
+      process.env.NODE_ENV = 'production';
+      delete process.env.ALLOWED_ORIGIN;
+
+      const { info } = await bootServer({ clientDistDir: tmpDir });
+
+      // Cross-origin WS upgrade rejected with 403
+      expect(
+        await expectWsStatus(info.wsUrl, { Origin: 'https://evil.example' }),
+      ).toBe(403);
+
+      // Mismatched port WS upgrade rejected with 403
+      expect(
+        await expectWsStatus(info.wsUrl, { Origin: 'http://127.0.0.1:9999' }),
+      ).toBe(403);
+
+      // Malformed / opaque Origin header rejected with 403
+      expect(await expectWsStatus(info.wsUrl, { Origin: 'null' })).toBe(403);
+
+      // Matching same-origin WS upgrade succeeds
+      const sameOriginClient = await connectClient(info.wsUrl, {
+        Origin: `http://127.0.0.1:${info.port}`,
+      });
+      sameOriginClient.send({ type: 'SUBSCRIBE_LOBBY' });
+      const lobby1 = await sameOriginClient.waitForType('LOBBY_ROOMS');
+      expect(lobby1.rooms).toEqual([]);
+
+      // Non-browser WS upgrade without Origin header succeeds when ALLOWED_ORIGIN is unset
+      const noOriginClient = await connectClient(info.wsUrl);
+      noOriginClient.send({ type: 'SUBSCRIBE_LOBBY' });
+      const lobby2 = await noOriginClient.waitForType('LOBBY_ROOMS');
+      expect(lobby2.rooms).toEqual([]);
+
+      // Cross-origin HTTP CORS omits Access-Control-Allow-Origin in production
+      const crossCors = await fetch(`${info.url}/api/health`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(crossCors.status).toBe(200);
+      expect(crossCors.headers.get('access-control-allow-origin')).toBeNull();
+
+      // @fastify/compress serves gzip and brotli for large static assets
+      const gzipRes = await rawGet(`${info.url}/assets/bundle-prod.js`, {
+        'Accept-Encoding': 'gzip',
+      });
+      expect(gzipRes.statusCode).toBe(200);
+      expect(gzipRes.headers['content-encoding']).toBe('gzip');
+      expect(zlib.gunzipSync(gzipRes.body).toString('utf8')).toBe(
+        largeAssetPayload,
+      );
+
+      const brRes = await rawGet(`${info.url}/assets/bundle-prod.js`, {
+        'Accept-Encoding': 'br',
+      });
+      expect(brRes.statusCode).toBe(200);
+      expect(brRes.headers['content-encoding']).toBe('br');
+      expect(zlib.brotliDecompressSync(brRes.body).toString('utf8')).toBe(
+        largeAssetPayload,
+      );
+
+      // Explicit bypass (ALLOWED_ORIGIN=*) permits cross-origin WS upgrade
+      process.env.ALLOWED_ORIGIN = '*';
+      const { info: bypassedInfo } = await bootServer();
+      const bypassedClient = await connectClient(bypassedInfo.wsUrl, {
+        Origin: 'https://any-origin.example',
+      });
+      bypassedClient.send({ type: 'SUBSCRIBE_LOBBY' });
+      const lobby3 = await bypassedClient.waitForType('LOBBY_ROOMS');
+      expect(lobby3.rooms).toEqual([]);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+      if (prevNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+      if (prevAllowedOrigin === undefined) {
+        delete process.env.ALLOWED_ORIGIN;
+      } else {
+        process.env.ALLOWED_ORIGIN = prevAllowedOrigin;
+      }
     }
   });
 });

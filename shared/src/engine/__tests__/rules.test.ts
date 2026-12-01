@@ -14,7 +14,7 @@ import {
   replayGame,
   sanitizeViewForSeat,
 } from '../rules.js';
-import { applyBid } from '../auction.js';
+import { applyBid, applyChooseStrain } from '../auction.js';
 import { calculateHcp } from '../deck.js';
 import {
   ClientMessageSchema,
@@ -243,6 +243,7 @@ describe('rules', () => {
       const view = sanitizeViewForSeat(initial, viewer);
       expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
       expect(view.allHands).toBeNull();
+      expect(view.seed).toBeNull();
 
       if (viewer === null) {
         expect(view.yourHand).toEqual([]);
@@ -284,8 +285,73 @@ describe('rules', () => {
     const scoredView = sanitizeViewForSeat(finished, 'S');
     expect(() => SanitizedGameViewSchema.parse(scoredView)).not.toThrow();
     expect(scoredView.allHands).toEqual(finished.initialHands);
+    expect(scoredView.seed).toBe(finished.seed);
     expect(scoredView.canAct).toBe(false);
     expect(scoredView.canClaimRemaining).toBe(false);
+  });
+
+  it('masks seed in sanitizeViewForSeat during bidding, choose_strain, and playing, and reveals it at scored', () => {
+    const viewers = [...SEATS, null] as const;
+
+    // 1. bidding phase (Level 3 so auction transitions through choose_strain)
+    let state = createGame({ mode: 'bidding', level: 3, dealer: 'S', seed: 987654 });
+    expect(state.phase).toBe('bidding');
+    for (const viewer of viewers) {
+      const view = sanitizeViewForSeat(state, viewer);
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      expect(view.seed).toBeNull();
+    }
+
+    // Mid-auction still masks seed
+    state = applyBid(state, 'S', '2');
+    expect(state.phase).toBe('bidding');
+    for (const viewer of viewers) {
+      expect(sanitizeViewForSeat(state, viewer).seed).toBeNull();
+    }
+
+    // 2. choose_strain phase
+    state = applyBid(state, 'W', 'P');
+    state = applyBid(state, 'N', 'P');
+    state = applyBid(state, 'E', 'P');
+    expect(state.phase).toBe('choose_strain');
+    for (const viewer of viewers) {
+      const view = sanitizeViewForSeat(state, viewer);
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      expect(view.seed).toBeNull();
+    }
+
+    // 3. playing phase (before opening lead and mid-hand)
+    state = applyChooseStrain(state, 'S', 'S');
+    expect(state.phase).toBe('playing');
+    for (const viewer of viewers) {
+      const view = sanitizeViewForSeat(state, viewer);
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      expect(view.seed).toBeNull();
+    }
+
+    // Play opening lead -> still masked during live play
+    const leadLegal = getLegalCards(state.hands[state.currentTurn], state.currentTrick);
+    state = applyPlayCard(state, controllerOf(state.currentTurn, state.contract), leadLegal[0]!);
+    expect(state.phase).toBe('playing');
+    for (const viewer of viewers) {
+      const view = sanitizeViewForSeat(state, viewer);
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      expect(view.seed).toBeNull();
+    }
+
+    // 4. scored phase -> reveals exact integer state.seed to all seats and spectators
+    while (state.phase === 'playing') {
+      const controller = controllerOf(state.currentTurn, state.contract);
+      const legal = getLegalCards(state.hands[state.currentTurn], state.currentTrick);
+      state = applyPlayCard(state, controller, legal[0]!);
+    }
+    expect(state.phase).toBe('scored');
+    expect(Number.isInteger(state.seed)).toBe(true);
+    for (const viewer of viewers) {
+      const view = sanitizeViewForSeat(state, viewer);
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      expect(view.seed).toBe(state.seed);
+    }
   });
 
   it('validates SessionScore, RoomSnapshot.sessionScore, and RETURN_TO_LOBBY / CLAIM_TRICKS protocol schemas', () => {

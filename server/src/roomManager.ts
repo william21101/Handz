@@ -42,6 +42,7 @@ const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
 const MAX_MEMBERS_PER_ROOM = 16;
 const MAX_CHAT_HISTORY = 30;
+const MAX_CONSECUTIVE_BOT_REDEALS = 5;
 
 const SEAT_LABELS: Record<Seat, string> = {
   N: 'North',
@@ -123,6 +124,10 @@ export interface RoomManagerOptions {
   roomIdleTtlMs?: number;
   /** Periodic cleanup interval in ms. Default: 60s */
   cleanupIntervalMs?: number;
+  /** Grace period before transferring host after disconnect. Default: 45s */
+  hostDisconnectGraceMs?: number;
+  /** TTL before evicting stale disconnected members. Default: 5 minutes */
+  disconnectedMemberTtlMs?: number;
   /** Rate-limit configuration overrides */
   rateLimit?: RateLimitConfig;
   /** Pluggable bot strategy (defaults to baselineBot) */
@@ -139,6 +144,7 @@ interface MemberState {
   nickname: string;
   seat: Seat | null;
   connected: boolean;
+  disconnectedAt: number | null;
   connection: ClientConnection | null;
 }
 
@@ -161,7 +167,9 @@ interface RoomRecord {
   chatHistory: ChatMessage[];
   isReplayHand: boolean;
   scoredCurrentHand: boolean;
+  consecutiveBotRedeals: number;
   botTimer: ReturnType<typeof setTimeout> | null;
+  hostTransferTimer: ReturnType<typeof setTimeout> | null;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -179,6 +187,8 @@ export class RoomManager {
   private readonly botMoveDelayMs: number;
   private readonly trickCompleteDelayMs: number;
   private readonly roomIdleTtlMs: number;
+  private readonly hostDisconnectGraceMs: number;
+  private readonly disconnectedMemberTtlMs: number;
   private readonly botStrategy: BotStrategy;
   private readonly createGameFn: typeof createGame;
   private readonly onError?: (err: unknown, context: string) => void;
@@ -188,6 +198,9 @@ export class RoomManager {
     this.botMoveDelayMs = options.botMoveDelayMs ?? 450;
     this.trickCompleteDelayMs = options.trickCompleteDelayMs ?? 1300;
     this.roomIdleTtlMs = options.roomIdleTtlMs ?? 30 * 60 * 1000;
+    this.hostDisconnectGraceMs = options.hostDisconnectGraceMs ?? 45_000;
+    this.disconnectedMemberTtlMs =
+      options.disconnectedMemberTtlMs ?? 5 * 60 * 1000;
     this.botStrategy = options.botStrategy ?? baselineBot;
     this.createGameFn = options.createGameFn ?? createGame;
     this.onError = options.onError;
@@ -328,6 +341,7 @@ export class RoomManager {
     }
 
     member.connected = false;
+    member.disconnectedAt = Date.now();
     member.connection = null;
 
     if (
@@ -341,6 +355,7 @@ export class RoomManager {
       };
     }
 
+    this.scheduleHostTransferIfNeeded(room);
     this.broadcastRoomState(room);
     if (room.visibility === 'public') {
       this.broadcastLobbyRooms();
@@ -348,23 +363,114 @@ export class RoomManager {
   }
 
   /**
-   * Manually triggers idle room eviction (also called periodically by unref'd timer).
+   * Manually triggers idle room & stale disconnected member eviction
+   * (also called periodically by unref'd timer).
    */
   evictIdleRooms(now: number = Date.now()): number {
     let evicted = 0;
-    let evictedPublic = false;
+    let lobbyDirty = false;
 
-    for (const [code, room] of this.rooms.entries()) {
+    for (const [code, room] of Array.from(this.rooms.entries())) {
       if (now - room.lastActivityAt >= this.roomIdleTtlMs) {
         if (room.visibility === 'public') {
-          evictedPublic = true;
+          lobbyDirty = true;
         }
         this.closeRoom(code);
         evicted++;
+        continue;
+      }
+
+      const staleMembers: MemberState[] = [];
+      for (const member of room.members.values()) {
+        if (
+          !member.connected &&
+          member.disconnectedAt !== null &&
+          now - member.disconnectedAt >= this.disconnectedMemberTtlMs
+        ) {
+          staleMembers.push(member);
+        }
+      }
+
+      if (staleMembers.length === 0) {
+        continue;
+      }
+
+      const wasPublic = room.visibility === 'public';
+      const subbedBotSeats: Array<{ seat: Seat; nickname: string }> = [];
+      let evictedHostNickname: string | null = null;
+
+      for (const member of staleMembers) {
+        if (member.connection) {
+          this.socketMembership.delete(member.connection.id);
+        }
+        room.tokenToPlayerId.delete(member.sessionToken);
+        room.members.delete(member.playerId);
+
+        if (member.playerId === room.hostId) {
+          evictedHostNickname = member.nickname;
+        }
+
+        if (
+          member.seat !== null &&
+          room.seats[member.seat].type === 'human' &&
+          room.seats[member.seat].playerId === member.playerId
+        ) {
+          if (room.status === 'playing') {
+            room.seats[member.seat] = createBotSeat(member.seat);
+            subbedBotSeats.push({ seat: member.seat, nickname: member.nickname });
+          } else {
+            room.seats[member.seat] = createOpenSeat(member.seat);
+          }
+        }
+      }
+
+      if (room.members.size === 0) {
+        this.closeRoom(code);
+        evicted++;
+        if (wasPublic) {
+          lobbyDirty = true;
+        }
+        continue;
+      }
+
+      let transferredToNickname: string | null = null;
+      if (evictedHostNickname !== null) {
+        this.clearHostTransferTimer(room);
+        const nextHost =
+          this.findFirstConnectedMember(room) ?? room.members.values().next().value;
+        if (nextHost) {
+          room.hostId = nextHost.playerId;
+          transferredToNickname = nextHost.nickname;
+        }
+      }
+      this.scheduleHostTransferIfNeeded(room);
+
+      this.broadcastRoomState(room);
+
+      if (room.status === 'playing' && room.game && subbedBotSeats.length > 0) {
+        this.broadcastGameViews(room);
+        this.scheduleNextBotAction(room, false);
+      }
+
+      for (const sub of subbedBotSeats) {
+        this.emitSystemChat(
+          room,
+          `${sub.nickname} timed out. Bot (${SEAT_LABELS[sub.seat]}) took over ${SEAT_LABELS[sub.seat]}.`,
+        );
+      }
+      if (evictedHostNickname !== null && transferredToNickname !== null) {
+        this.emitSystemChat(
+          room,
+          `${evictedHostNickname} disconnected — ${transferredToNickname} is now the host.`,
+        );
+      }
+
+      if (wasPublic) {
+        lobbyDirty = true;
       }
     }
 
-    if (evictedPublic) {
+    if (lobbyDirty) {
       this.broadcastLobbyRooms();
     }
 
@@ -378,6 +484,7 @@ export class RoomManager {
     clearInterval(this.cleanupInterval);
     for (const room of this.rooms.values()) {
       this.clearRoomTimer(room);
+      this.clearHostTransferTimer(room);
     }
     this.rooms.clear();
     this.lobbySubscribers.clear();
@@ -415,6 +522,7 @@ export class RoomManager {
       nickname: msg.nickname,
       seat: 'S',
       connected: true,
+      disconnectedAt: null,
       connection: conn,
     };
 
@@ -444,7 +552,9 @@ export class RoomManager {
       chatHistory: [],
       isReplayHand: false,
       scoredCurrentHand: false,
+      consecutiveBotRedeals: 0,
       botTimer: null,
+      hostTransferTimer: null,
       createdAt: now,
       lastActivityAt: now,
     };
@@ -476,6 +586,7 @@ export class RoomManager {
       if (existingRoom && existingMember) {
         existingMember.connection = conn;
         existingMember.connected = true;
+        existingMember.disconnectedAt = null;
         existingRoom.lastActivityAt = Date.now();
 
         if (
@@ -488,6 +599,8 @@ export class RoomManager {
             connected: true,
           };
         }
+
+        this.scheduleHostTransferIfNeeded(existingRoom);
 
         this.safeSend(conn, {
           type: 'SESSION_READY',
@@ -516,6 +629,10 @@ export class RoomManager {
       return;
     }
 
+    const prevTargetHostId = targetRoom.hostId;
+    if (targetRoom.members.size >= MAX_MEMBERS_PER_ROOM) {
+      this.evictDisconnectedUnseatedForCapacity(targetRoom);
+    }
     if (targetRoom.members.size >= MAX_MEMBERS_PER_ROOM) {
       this.sendError(conn, 'ROOM_FULL', 'This room has reached maximum capacity.');
       return;
@@ -533,6 +650,9 @@ export class RoomManager {
     }
 
     if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
+      this.evictDisconnectedUnseatedForCapacity(room);
+    }
+    if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
       this.sendError(conn, 'ROOM_FULL', 'This room has reached maximum capacity.');
       return;
     }
@@ -546,6 +666,7 @@ export class RoomManager {
       nickname: msg.nickname,
       seat: null,
       connected: true,
+      disconnectedAt: null,
       connection: conn,
     };
 
@@ -554,6 +675,8 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
     this.socketMembership.set(conn.id, { roomCode: room.code, playerId });
 
+    this.scheduleHostTransferIfNeeded(room);
+
     this.safeSend(conn, {
       type: 'SESSION_READY',
       playerId,
@@ -561,6 +684,10 @@ export class RoomManager {
       roomCode: room.code,
     });
     this.broadcastRoomState(room);
+
+    if (room.visibility === 'public' && room.hostId !== prevTargetHostId) {
+      this.broadcastLobbyRooms();
+    }
 
     if (room.game) {
       this.safeSend(conn, {
@@ -646,6 +773,7 @@ export class RoomManager {
 
     member.connection = conn;
     member.connected = true;
+    member.disconnectedAt = null;
     room.lastActivityAt = Date.now();
 
     if (
@@ -660,6 +788,7 @@ export class RoomManager {
     }
 
     this.socketMembership.set(conn.id, { roomCode: room.code, playerId });
+    this.scheduleHostTransferIfNeeded(room);
 
     this.safeSend(conn, {
       type: 'SESSION_READY',
@@ -725,12 +854,14 @@ export class RoomManager {
 
     // Transfer host if the host left explicitly
     if (room.hostId === member.playerId) {
+      this.clearHostTransferTimer(room);
       const nextHost =
         this.findFirstConnectedMember(room) ?? room.members.values().next().value;
       if (nextHost) {
         room.hostId = nextHost.playerId;
       }
     }
+    this.scheduleHostTransferIfNeeded(room);
 
     this.broadcastRoomState(room);
 
@@ -820,6 +951,7 @@ export class RoomManager {
         member.nickname,
         member.connected,
       );
+      room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
 
       this.broadcastRoomState(room);
@@ -859,6 +991,7 @@ export class RoomManager {
       member.nickname,
       member.connected,
     );
+    room.consecutiveBotRedeals = 0;
     room.lastActivityAt = Date.now();
 
     this.broadcastRoomState(room);
@@ -1110,17 +1243,25 @@ export class RoomManager {
     room.lastDealNumber = dealNumber;
     room.isReplayHand = false;
     room.scoredCurrentHand = false;
+    room.consecutiveBotRedeals = 0;
     room.status = 'playing';
-    room.game = this.createGameFn({
+    const createdGame = this.createGameFn({
       mode: room.mode,
       level: room.level,
       dealer: room.dealer,
       dealNumber,
     });
+    const {
+      game: nextGame,
+      handoffFrom,
+      handoffTo,
+    } = this.applyBotDeclarerTransfer(room, createdGame);
+    room.game = nextGame;
     room.lastActivityAt = Date.now();
 
     this.broadcastRoomState(room);
     this.broadcastGameViews(room);
+    this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
 
     if (room.visibility === 'public') {
       this.broadcastLobbyRooms();
@@ -1171,20 +1312,13 @@ export class RoomManager {
     try {
       const afterBid = applyBid(room.game, member.seat, bid);
       redealt = afterBid.dealNumber > prevDealNumber;
-      const preTransferDeclarer = afterBid.contract?.declarer ?? null;
-      const nextGame = transferBotDeclarerToHuman(afterBid, room.seats);
-      const postTransferDeclarer = nextGame.contract?.declarer ?? null;
-      if (
-        preTransferDeclarer !== null &&
-        postTransferDeclarer !== null &&
-        preTransferDeclarer !== postTransferDeclarer
-      ) {
-        handoffFrom = preTransferDeclarer;
-        handoffTo = postTransferDeclarer;
-      }
-      room.game = nextGame;
-      room.dealer = nextGame.dealer;
-      room.lastDealNumber = Math.max(room.lastDealNumber, nextGame.dealNumber);
+      const transfer = this.applyBotDeclarerTransfer(room, afterBid);
+      handoffFrom = transfer.handoffFrom;
+      handoffTo = transfer.handoffTo;
+      room.game = transfer.game;
+      room.dealer = transfer.game.dealer;
+      room.lastDealNumber = Math.max(room.lastDealNumber, transfer.game.dealNumber);
+      room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
     } catch (err) {
       this.sendError(
@@ -1203,13 +1337,7 @@ export class RoomManager {
         `All four players passed — redealing Deal #${room.game.dealNumber} (${SEAT_LABELS[room.game.dealer]} deals).`,
       );
     }
-    if (handoffFrom && handoffTo) {
-      const humanName = room.seats[handoffTo].nickname ?? SEAT_LABELS[handoffTo];
-      this.emitSystemChat(
-        room,
-        `${humanName} (${SEAT_LABELS[handoffTo]}) took over as declarer from partner Bot (${SEAT_LABELS[handoffFrom]}).`,
-      );
-    }
+    this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
     this.scheduleNextBotAction(room, false);
   }
 
@@ -1244,6 +1372,7 @@ export class RoomManager {
 
     try {
       room.game = applyChooseStrain(room.game, member.seat, strain);
+      room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
     } catch (err) {
       this.sendError(
@@ -1301,6 +1430,7 @@ export class RoomManager {
     const prevCompleted = room.game.completedTricks.length;
     try {
       room.game = applyPlayCard(room.game, member.seat, card);
+      room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
     } catch (err) {
       this.sendError(
@@ -1366,17 +1496,25 @@ export class RoomManager {
     room.lastDealNumber = dealNumber;
     room.isReplayHand = false;
     room.scoredCurrentHand = false;
+    room.consecutiveBotRedeals = 0;
     room.status = 'playing';
-    room.game = this.createGameFn({
+    const createdGame = this.createGameFn({
       mode: room.mode,
       level: room.level,
       dealer: nextDealer,
       dealNumber,
     });
+    const {
+      game: nextGame,
+      handoffFrom,
+      handoffTo,
+    } = this.applyBotDeclarerTransfer(room, createdGame);
+    room.game = nextGame;
     room.lastActivityAt = Date.now();
 
     this.broadcastRoomState(room);
     this.broadcastGameViews(room);
+    this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
     this.scheduleNextBotAction(room, false);
   }
 
@@ -1409,12 +1547,20 @@ export class RoomManager {
 
     room.isReplayHand = true;
     room.scoredCurrentHand = false;
+    room.consecutiveBotRedeals = 0;
     room.status = 'playing';
-    room.game = replayGame(room.game);
+    const replayedGame = replayGame(room.game);
+    const {
+      game: nextGame,
+      handoffFrom,
+      handoffTo,
+    } = this.applyBotDeclarerTransfer(room, replayedGame);
+    room.game = nextGame;
     room.lastActivityAt = Date.now();
 
     this.broadcastRoomState(room);
     this.broadcastGameViews(room);
+    this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
     this.scheduleNextBotAction(room, false);
   }
 
@@ -1440,6 +1586,7 @@ export class RoomManager {
     room.game = null;
     room.isReplayHand = false;
     room.scoredCurrentHand = false;
+    room.consecutiveBotRedeals = 0;
     room.lastActivityAt = Date.now();
 
     this.broadcastRoomState(room);
@@ -1478,6 +1625,7 @@ export class RoomManager {
     const remainingTricks = room.game.hands[member.seat].length;
     try {
       room.game = applyClaimRemainingTricks(room.game, member.seat);
+      room.consecutiveBotRedeals = 0;
       room.lastActivityAt = Date.now();
     } catch (err) {
       this.sendError(
@@ -1623,10 +1771,11 @@ export class RoomManager {
       return;
     }
 
-    // Prevent infinite 4-pass redeal loop if all 4 seats are bots during bidding
+    // Cap consecutive 4-pass redeals when all 4 seats are bots to prevent infinite loops
     if (
       room.game.phase === 'bidding' &&
-      SEATS.every((s) => room.seats[s].type === 'bot')
+      SEATS.every((s) => room.seats[s].type === 'bot') &&
+      room.consecutiveBotRedeals >= MAX_CONSECUTIVE_BOT_REDEALS
     ) {
       return;
     }
@@ -1666,6 +1815,7 @@ export class RoomManager {
       const view = sanitizeViewForSeat(room.game, controllerSeat);
       let trickJustCompleted = false;
       let redealt = false;
+      let pausedBotRedealLoop = false;
       let handoffFrom: Seat | null = null;
       let handoffTo: Seat | null = null;
       let justFlippedMemory = false;
@@ -1675,35 +1825,29 @@ export class RoomManager {
         const bid = this.botStrategy.chooseBid(view);
         const afterBid = applyBid(room.game, controllerSeat, bid);
         redealt = afterBid.dealNumber > prevDealNumber;
-        const preTransferDeclarer = afterBid.contract?.declarer ?? null;
-        const nextGame = transferBotDeclarerToHuman(afterBid, room.seats);
-        const postTransferDeclarer = nextGame.contract?.declarer ?? null;
-        if (
-          preTransferDeclarer !== null &&
-          postTransferDeclarer !== null &&
-          preTransferDeclarer !== postTransferDeclarer
-        ) {
-          handoffFrom = preTransferDeclarer;
-          handoffTo = postTransferDeclarer;
+        const transfer = this.applyBotDeclarerTransfer(room, afterBid);
+        handoffFrom = transfer.handoffFrom;
+        handoffTo = transfer.handoffTo;
+        room.game = transfer.game;
+        room.dealer = transfer.game.dealer;
+        room.lastDealNumber = Math.max(room.lastDealNumber, transfer.game.dealNumber);
+
+        if (redealt && SEATS.every((s) => room.seats[s].type === 'bot')) {
+          room.consecutiveBotRedeals += 1;
+          if (room.consecutiveBotRedeals >= MAX_CONSECUTIVE_BOT_REDEALS) {
+            pausedBotRedealLoop = true;
+          }
+        } else if (transfer.game.phase !== 'bidding') {
+          room.consecutiveBotRedeals = 0;
         }
-        room.game = nextGame;
-        room.dealer = nextGame.dealer;
-        room.lastDealNumber = Math.max(room.lastDealNumber, nextGame.dealNumber);
       } else if (room.game.phase === 'choose_strain') {
         const strain = this.botStrategy.chooseStrain(view);
         const afterStrain = applyChooseStrain(room.game, controllerSeat, strain);
-        const preTransferDeclarer = afterStrain.contract?.declarer ?? null;
-        const nextGame = transferBotDeclarerToHuman(afterStrain, room.seats);
-        const postTransferDeclarer = nextGame.contract?.declarer ?? null;
-        if (
-          preTransferDeclarer !== null &&
-          postTransferDeclarer !== null &&
-          preTransferDeclarer !== postTransferDeclarer
-        ) {
-          handoffFrom = preTransferDeclarer;
-          handoffTo = postTransferDeclarer;
-        }
-        room.game = nextGame;
+        const transfer = this.applyBotDeclarerTransfer(room, afterStrain);
+        handoffFrom = transfer.handoffFrom;
+        handoffTo = transfer.handoffTo;
+        room.game = transfer.game;
+        room.consecutiveBotRedeals = 0;
       } else if (room.game.phase === 'playing') {
         const prevCompleted = room.game.completedTricks.length;
         const card = this.botStrategy.chooseCard(view);
@@ -1728,13 +1872,13 @@ export class RoomManager {
           `All four players passed — redealing Deal #${room.game.dealNumber} (${SEAT_LABELS[room.game.dealer]} deals).`,
         );
       }
-      if (handoffFrom && handoffTo) {
-        const humanName = room.seats[handoffTo].nickname ?? SEAT_LABELS[handoffTo];
+      if (pausedBotRedealLoop) {
         this.emitSystemChat(
           room,
-          `${humanName} (${SEAT_LABELS[handoffTo]}) took over as declarer from partner Bot (${SEAT_LABELS[handoffFrom]}).`,
+          `Paused automatic bot bidding after ${MAX_CONSECUTIVE_BOT_REDEALS} consecutive passed-out deals. Start a new hand or take a seat to continue.`,
         );
       }
+      this.emitDeclarerHandoffChat(room, handoffFrom, handoffTo);
       if (justFlippedMemory) {
         this.emitSystemChat(
           room,
@@ -1764,6 +1908,167 @@ export class RoomManager {
     }
   }
 
+  private clearHostTransferTimer(room: RoomRecord): void {
+    if (room.hostTransferTimer !== null) {
+      clearTimeout(room.hostTransferTimer);
+      room.hostTransferTimer = null;
+    }
+  }
+
+  private scheduleHostTransferIfNeeded(room: RoomRecord): void {
+    const host = room.members.get(room.hostId);
+    if (!host || host.connected) {
+      this.clearHostTransferTimer(room);
+      return;
+    }
+
+    const candidate = this.findFirstConnectedMember(room);
+    if (!candidate || candidate.playerId === room.hostId) {
+      this.clearHostTransferTimer(room);
+      return;
+    }
+
+    if (room.hostTransferTimer !== null) {
+      return;
+    }
+
+    const roomCode = room.code;
+    const expectedHostId = room.hostId;
+    room.hostTransferTimer = setTimeout(() => {
+      this.executeHostTransfer(roomCode, expectedHostId);
+    }, this.hostDisconnectGraceMs);
+  }
+
+  private executeHostTransfer(roomCode: string, expectedHostId: string): void {
+    const room = this.rooms.get(roomCode);
+    if (!room) {
+      return;
+    }
+
+    room.hostTransferTimer = null;
+
+    if (room.hostId !== expectedHostId) {
+      return;
+    }
+
+    const oldHost = room.members.get(expectedHostId);
+    if (oldHost?.connected) {
+      return;
+    }
+
+    const newHost = this.findFirstConnectedMember(room);
+    if (!newHost || newHost.playerId === expectedHostId) {
+      return;
+    }
+
+    const oldHostName = oldHost?.nickname ?? 'Host';
+    room.hostId = newHost.playerId;
+    room.lastActivityAt = Date.now();
+
+    this.broadcastRoomState(room);
+    if (room.visibility === 'public') {
+      this.broadcastLobbyRooms();
+    }
+    this.emitSystemChat(
+      room,
+      `${oldHostName} disconnected — ${newHost.nickname} is now the host.`,
+    );
+  }
+
+  private evictDisconnectedUnseatedForCapacity(
+    room: RoomRecord,
+    now: number = Date.now(),
+  ): boolean {
+    if (room.members.size < MAX_MEMBERS_PER_ROOM) {
+      return false;
+    }
+
+    const candidates: MemberState[] = [];
+    for (const member of room.members.values()) {
+      if (member.connected || member.seat !== null || member.disconnectedAt === null) {
+        continue;
+      }
+      if (
+        member.playerId === room.hostId &&
+        now - member.disconnectedAt < this.disconnectedMemberTtlMs
+      ) {
+        continue;
+      }
+      candidates.push(member);
+    }
+
+    if (candidates.length === 0) {
+      return false;
+    }
+
+    // Evict non-hosts before an expired unseated host; oldest disconnectedAt first
+    candidates.sort((a, b) => {
+      const aHost = a.playerId === room.hostId ? 1 : 0;
+      const bHost = b.playerId === room.hostId ? 1 : 0;
+      if (aHost !== bHost) return aHost - bHost;
+      return (a.disconnectedAt ?? 0) - (b.disconnectedAt ?? 0);
+    });
+
+    let evictedAny = false;
+    for (const candidate of candidates) {
+      if (room.members.size < MAX_MEMBERS_PER_ROOM) {
+        break;
+      }
+      if (candidate.connection) {
+        this.socketMembership.delete(candidate.connection.id);
+      }
+      room.tokenToPlayerId.delete(candidate.sessionToken);
+      room.members.delete(candidate.playerId);
+      evictedAny = true;
+
+      if (candidate.playerId === room.hostId) {
+        this.clearHostTransferTimer(room);
+        const nextHost =
+          this.findFirstConnectedMember(room) ?? room.members.values().next().value;
+        if (nextHost) {
+          room.hostId = nextHost.playerId;
+        }
+      }
+    }
+
+    return evictedAny;
+  }
+
+  private applyBotDeclarerTransfer(
+    room: RoomRecord,
+    game: GameState,
+  ): { game: GameState; handoffFrom: Seat | null; handoffTo: Seat | null } {
+    const preTransferDeclarer = game.contract?.declarer ?? null;
+    const nextGame = transferBotDeclarerToHuman(game, room.seats);
+    const postTransferDeclarer = nextGame.contract?.declarer ?? null;
+    if (
+      preTransferDeclarer !== null &&
+      postTransferDeclarer !== null &&
+      preTransferDeclarer !== postTransferDeclarer
+    ) {
+      return {
+        game: nextGame,
+        handoffFrom: preTransferDeclarer,
+        handoffTo: postTransferDeclarer,
+      };
+    }
+    return { game: nextGame, handoffFrom: null, handoffTo: null };
+  }
+
+  private emitDeclarerHandoffChat(
+    room: RoomRecord,
+    handoffFrom: Seat | null,
+    handoffTo: Seat | null,
+  ): void {
+    if (handoffFrom && handoffTo) {
+      const humanName = room.seats[handoffTo].nickname ?? SEAT_LABELS[handoffTo];
+      this.emitSystemChat(
+        room,
+        `${humanName} (${SEAT_LABELS[handoffTo]}) took over as declarer from partner Bot (${SEAT_LABELS[handoffFrom]}).`,
+      );
+    }
+  }
+
   // ==========================================================================
   // Helpers & Broadcasts
   // ==========================================================================
@@ -1775,6 +2080,7 @@ export class RoomManager {
     }
 
     this.clearRoomTimer(room);
+    this.clearHostTransferTimer(room);
 
     for (const member of room.members.values()) {
       if (member.connection) {

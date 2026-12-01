@@ -1,20 +1,14 @@
 import {
-  RANK_LABELS,
   applyBid,
   applyChooseStrain,
   applyClaimRemainingTricks,
   applyPlayCard,
   baselineBot,
-  calculateHcp,
   cloneHands,
   controllerOf,
   createGame,
-  determineTrickWinner,
   getLegalCards,
   nextSeat,
-  parseContractBid,
-  partnerOf,
-  partnershipOf,
   replayGame,
   sanitizeViewForSeat,
   transferBotDeclarerToHuman,
@@ -31,13 +25,10 @@ import {
   type SeatInfo,
   type SessionScore,
   type Strain,
-  type Suit,
 } from '@handz/shared';
-import {
-  STRAIN_FULL_NAMES,
-  SUIT_FULL_NAMES,
-  type AnimationSpeed,
-  type HandHistoryEntry,
+import type {
+  AnimationSpeed,
+  HandHistoryEntry,
 } from '../components/table/tableUtils';
 import type { ControllerToast, GameController } from './types';
 
@@ -47,10 +38,8 @@ export interface LocalGameSnapshot {
   mode: GameMode;
   level: HandzLevel;
   isTrickPaused: boolean;
-  canUndoTrick: boolean;
   sessionScore: SessionScore;
   handHistory: HandHistoryEntry[];
-  hintCard: Card | null;
   errorToast: ControllerToast | null;
 }
 
@@ -86,21 +75,6 @@ const SPEED_TIMINGS: Record<AnimationSpeed, LocalGameTimings> = {
   normal: { botMoveMs: 450, trickPauseMs: 1300, singletonPlayMs: 260 },
   fast: { botMoveMs: 150, trickPauseMs: 500, singletonPlayMs: 130 },
 };
-
-const SUIT_SYMBOLS: Record<Suit, string> = {
-  S: '♠',
-  H: '♥',
-  D: '♦',
-  C: '♣',
-};
-
-function formatStrainCompact(strain: Strain): string {
-  return strain === 'NT' ? 'NT' : SUIT_SYMBOLS[strain];
-}
-
-function formatCardCompact(card: Card): string {
-  return `${RANK_LABELS[card.rank]}${SUIT_SYMBOLS[card.suit]}`;
-}
 
 function cloneGameState(state: GameState): GameState {
   return {
@@ -169,7 +143,7 @@ function makeSoloSeats(nickname: string): Record<Seat, SeatInfo> {
 /**
  * Local single-player controller driving `@handz/shared` + `baselineBot`
  * directly in the browser with natural pacing, completed-trick pauses,
- * undo/replay-from-trick, claim remaining, coach hints, and singleton auto-play.
+ * replay-from-trick, claim remaining, and singleton auto-play.
  */
 export class LocalGameController implements GameController {
   private state: GameState;
@@ -181,7 +155,6 @@ export class LocalGameController implements GameController {
   private readonly onHandScored?: LocalGameControllerOptions['onHandScored'];
 
   private pausedTrick: CompletedTrick | null = null;
-  private hintCard: Card | null = null;
   private errorToast: ControllerToast | null = null;
   private toastCounter = 0;
 
@@ -384,7 +357,6 @@ export class LocalGameController implements GameController {
       const nextState = applyClaimRemainingTricks(this.state, HUMAN_SEAT);
       this.clearTimers();
       this.pausedTrick = null;
-      this.hintCard = null;
       this.state = nextState;
       this.maybeRecordScore();
       this.setToast('Remaining tricks claimed!', 'info');
@@ -395,23 +367,6 @@ export class LocalGameController implements GameController {
         'warning',
       );
     }
-  };
-
-  undoTrick = (): void => {
-    if (this.disposed) return;
-    const targetIdx = this.getUndoTargetTrickIndex();
-    if (targetIdx === null) return;
-    const saved = this.trickSnapshots[targetIdx];
-    if (!saved) return;
-
-    this.clearTimers();
-    this.pausedTrick = null;
-    this.hintCard = null;
-    this.state = cloneGameState(saved);
-    this.trickSnapshots.length = targetIdx + 1;
-    this.setToast(`Rewound to Trick ${targetIdx + 1}`, 'info');
-    this.emit();
-    this.scheduleNextAction();
   };
 
   replayFromTrick = (trickIndex: number): void => {
@@ -453,29 +408,12 @@ export class LocalGameController implements GameController {
 
     this.clearTimers();
     this.pausedTrick = null;
-    this.hintCard = null;
     this.isReplayDeal = true;
     this.state = targetState;
     this.trickSnapshots.length = targetIdx + 1;
     this.setToast(`Replaying from Trick ${targetIdx + 1}`, 'info');
     this.emit();
     this.scheduleNextAction();
-  };
-
-  requestHint = (): void => {
-    if (this.disposed) return;
-    if (this.pausedTrick || this.state.phase === 'scored') return;
-
-    const view = sanitizeViewForSeat(this.state, HUMAN_SEAT);
-    if (!view.canAct) {
-      this.hintCard = null;
-      this.showToast('Wait for your turn to request a hint.', 'info');
-      return;
-    }
-
-    const { message, card } = this.buildCoachHint(view);
-    this.hintCard = card ? { suit: card.suit, rank: card.rank } : null;
-    this.showToast(message, 'info', 5200);
   };
 
   nextHand = (): void => {
@@ -577,32 +515,12 @@ export class LocalGameController implements GameController {
     }
   }
 
-  private getUndoTargetTrickIndex(): number | null {
-    if (this.state.phase !== 'playing' && !this.pausedTrick) return null;
-    if (this.pausedTrick) {
-      const idx = this.pausedTrick.index;
-      return this.trickSnapshots[idx] ? idx : null;
-    }
-    const completed = this.state.completedTricks.length;
-    const humanPlayedInCurrentTrick = this.state.currentTrick.some(
-      (p) => controllerOf(p.seat, this.state.contract) === HUMAN_SEAT,
-    );
-    if (humanPlayedInCurrentTrick) {
-      return this.trickSnapshots[completed] ? completed : null;
-    }
-    if (completed > 0 && this.trickSnapshots[completed - 1]) {
-      return completed - 1;
-    }
-    return null;
-  }
-
   private executeCardPlay(actorSeat: Seat, card: Card): void {
     try {
       const prevCompletedCount = this.state.completedTricks.length;
       const nextState = applyPlayCard(this.state, actorSeat, card);
       this.clearBotTimer();
       this.clearSingletonTimer();
-      this.hintCard = null;
       this.state = nextState;
 
       if (nextState.completedTricks.length > prevCompletedCount) {
@@ -785,230 +703,6 @@ export class LocalGameController implements GameController {
     }
   }
 
-  private buildCoachHint(view: SanitizedGameView): {
-    message: string;
-    card: Card | null;
-  } {
-    const hcp = calculateHcp(view.yourHand);
-    const partner = partnerOf(HUMAN_SEAT);
-    const partnerSheet = view.factSheets?.[partner] ?? null;
-    const partnerHcp =
-      partnerSheet && partnerSheet.visible && partnerSheet.hcp !== null
-        ? partnerSheet.hcp
-        : null;
-    const combinedHcp = partnerHcp !== null ? hcp + partnerHcp : null;
-
-    if (view.phase === 'bidding') {
-      const recommended = this.bot.chooseBid(view);
-      if (recommended === 'P') {
-        return {
-          message:
-            combinedHcp !== null
-              ? `Coach: Pass — ${combinedHcp} combined HCP (${hcp} yours) suggests stopping here.`
-              : `Coach: Pass — with ${hcp} HCP, better to hold off for now.`,
-          card: null,
-        };
-      }
-      if (recommended === 'R') {
-        return {
-          message: `Coach: Reveal (R) — share your ${hcp} HCP and suit lengths so Partner can place the contract.`,
-          card: null,
-        };
-      }
-      if (recommended === 'X') {
-        const partnerHasActed = view.auction.some(
-          (e) => e.seat === partner && e.bid !== 'P',
-        );
-        const isTakeoutDouble =
-          view.level === 9 &&
-          !partnerHasActed &&
-          view.highestBid !== null &&
-          partnershipOf(view.highestBid.seat) !== partnershipOf(HUMAN_SEAT) &&
-          view.highestBid.strain !== undefined &&
-          view.highestBid.strain !== 'NT' &&
-          view.highestBid.level <= 2;
-        if (isTakeoutDouble) {
-          return {
-            message:
-              'Coach: Takeout Double (X) — 12+ HCP with support for unbid suits; asks Partner to bid their best suit.',
-            card: null,
-          };
-        }
-        return {
-          message: `Coach: Double (X) — your ${hcp} HCP puts opponents in danger of going down.`,
-          card: null,
-        };
-      }
-      if (recommended === 'XX') {
-        return {
-          message: `Coach: Redouble (XX) — your ${hcp} HCP suggests the contract is solid.`,
-          card: null,
-        };
-      }
-
-      if (view.level === 9 && recommended === '2C') {
-        const hasPriorContractBid = view.auction.some(
-          (e) => parseContractBid(e.bid) !== null,
-        );
-        if (!hasPriorContractBid) {
-          return {
-            message:
-              'Coach: Open 2♣ — artificial strong forcing opening (22+ HCP).',
-            card: null,
-          };
-        }
-        const myPriorNonPass = view.auction.some(
-          (e) => e.seat === HUMAN_SEAT && e.bid !== 'P',
-        );
-        const partnerFirstContract = view.auction.find(
-          (e) => e.seat === partner && parseContractBid(e.bid) !== null,
-        );
-        if (!myPriorNonPass && partnerFirstContract?.bid === '1NT') {
-          return {
-            message:
-              'Coach: Bid 2♣ (Stayman) — asks Partner if they hold a 4-card major.',
-            card: null,
-          };
-        }
-      }
-
-      const parsed = parseContractBid(recommended);
-      if (parsed && !parsed.strain) {
-        const strengthNote =
-          combinedHcp !== null
-            ? `${combinedHcp} combined HCP`
-            : `${hcp} HCP`;
-        return {
-          message: `Coach: Bid Level ${parsed.level} (${parsed.level + 6} tricks) — ${strengthNote} supports this contract.`,
-          card: null,
-        };
-      }
-
-      if (parsed && parsed.strain) {
-        const label = `${parsed.level}${formatStrainCompact(parsed.strain)}`;
-        if (parsed.strain === 'NT') {
-          const strengthNote =
-            combinedHcp !== null
-              ? `${combinedHcp} combined HCP`
-              : `${hcp} HCP`;
-          return {
-            message: `Coach: Bid ${label} — balanced strength (${strengthNote}) favors No Trump.`,
-            card: null,
-          };
-        }
-        const mySuitLen = view.yourHand.filter((c) => c.suit === parsed.strain).length;
-        const partnerLen =
-          partnerSheet?.visible && partnerSheet.suits
-            ? partnerSheet.suits[parsed.strain]
-            : null;
-        const fitNote =
-          partnerLen !== null
-            ? `${mySuitLen + partnerLen}-card ${SUIT_FULL_NAMES[parsed.strain]} fit`
-            : `${mySuitLen} ${SUIT_FULL_NAMES[parsed.strain]}`;
-        return {
-          message: `Coach: Bid ${label} — ${hcp} HCP with ${fitNote}.`,
-          card: null,
-        };
-      }
-
-      return { message: `Coach: Try ${recommended}.`, card: null };
-    }
-
-    if (view.phase === 'choose_strain') {
-      const strain = this.bot.chooseStrain(view);
-      if (strain === 'NT') {
-        return {
-          message: `Coach: Choose No Trump — balanced shape with ${hcp} HCP and no clear suit fit.`,
-          card: null,
-        };
-      }
-      const mySuitLen = view.yourHand.filter((c) => c.suit === strain).length;
-      const partnerLen =
-        partnerSheet?.visible && partnerSheet.suits
-          ? partnerSheet.suits[strain]
-          : null;
-      const fitNote =
-        partnerLen !== null
-          ? `${mySuitLen + partnerLen}-card partnership fit`
-          : `${mySuitLen} cards in your hand`;
-      return {
-        message: `Coach: Choose ${STRAIN_FULL_NAMES[strain]} (${SUIT_SYMBOLS[strain]}) — your strongest trump suit (${fitNote}).`,
-        card: null,
-      };
-    }
-
-    // Playing phase
-    const card = this.bot.chooseCard(view);
-    const label = formatCardCompact(card);
-    const fromDummy =
-      view.dummySeat !== null && view.currentTurn === view.dummySeat
-        ? ' from Dummy'
-        : '';
-
-    if (view.legalCards.length === 1) {
-      return {
-        message: `Coach: Play ${label}${fromDummy} — only legal card.`,
-        card,
-      };
-    }
-
-    const trumpSuit: Suit | null =
-      view.contract && view.contract.strain !== 'NT'
-        ? view.contract.strain
-        : null;
-
-    if (view.currentTrick.length === 0) {
-      if (trumpSuit && card.suit === trumpSuit) {
-        return {
-          message: `Coach: Lead ${label}${fromDummy} — draw opponents’ trumps.`,
-          card,
-        };
-      }
-      if (card.rank >= 13) {
-        return {
-          message: `Coach: Lead ${label}${fromDummy} — cash a high winner.`,
-          card,
-        };
-      }
-      return {
-        message: `Coach: Lead ${label}${fromDummy} — build tricks in ${SUIT_FULL_NAMES[card.suit]}.`,
-        card,
-      };
-    }
-
-    const leadSuit = view.currentTrick[0]!.card.suit;
-    if (card.suit !== leadSuit) {
-      if (trumpSuit && card.suit === trumpSuit) {
-        return {
-          message: `Coach: Play ${label}${fromDummy} — ruff with trump to take the trick.`,
-          card,
-        };
-      }
-      return {
-        message: `Coach: Discard ${label}${fromDummy} — void in ${SUIT_FULL_NAMES[leadSuit]}, pitch a loser.`,
-        card,
-      };
-    }
-
-    const wouldWin =
-      view.contract !== null &&
-      determineTrickWinner(
-        [...view.currentTrick, { seat: view.currentTurn, card }],
-        view.contract.strain,
-      ) === view.currentTurn;
-
-    if (wouldWin) {
-      return {
-        message: `Coach: Play ${label}${fromDummy} — follow ${SUIT_FULL_NAMES[leadSuit]} high to win the trick.`,
-        card,
-      };
-    }
-    return {
-      message: `Coach: Play ${label}${fromDummy} — follow ${SUIT_FULL_NAMES[leadSuit]} low and conserve honors.`,
-      card,
-    };
-  }
-
   private maybeRecordScore(): void {
     if (this.pausedTrick) return;
     if (this.state.phase !== 'scored' || !this.state.score) return;
@@ -1075,7 +769,6 @@ export class LocalGameController implements GameController {
       this.toastTimer = null;
       if (this.disposed) return;
       this.errorToast = null;
-      this.hintCard = null;
       this.emit();
     }, durationMs);
   }
@@ -1120,7 +813,6 @@ export class LocalGameController implements GameController {
   private clearToast(): void {
     this.clearToastTimer();
     this.errorToast = null;
-    this.hintCard = null;
   }
 
   private clearTimers(): void {
@@ -1158,13 +850,8 @@ export class LocalGameController implements GameController {
       mode: this.state.mode,
       level: this.state.level,
       isTrickPaused: this.pausedTrick !== null,
-      canUndoTrick: this.getUndoTargetTrickIndex() !== null,
       sessionScore: this.sessionScore,
       handHistory: this.handHistory,
-      hintCard:
-        this.pausedTrick || this.state.phase !== 'playing'
-          ? null
-          : this.hintCard,
       errorToast: this.errorToast,
     };
   }

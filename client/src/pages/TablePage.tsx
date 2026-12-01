@@ -176,7 +176,7 @@ export function SoloTablePage() {
   };
 
   const dealShareUrl = useMemo(() => {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' || snap.view.seed === null) return null;
     const params = new URLSearchParams();
     params.set('mode', snap.mode);
     if (snap.mode === 'bidding') {
@@ -266,6 +266,8 @@ export function RoomTablePage() {
     Boolean(normalizedCode) &&
     !alreadyInRoom &&
     !hasSavedToken &&
+    !remote.roomError &&
+    !remote.kickedReason &&
     !nicknameCustomized &&
     getSanitizedNickname(nickname) === 'Player' &&
     confirmedCode !== normalizedCode;
@@ -301,11 +303,13 @@ export function RoomTablePage() {
         const currentPath = window.location.pathname
           .replace(/\/+$/, '')
           .toUpperCase();
-        if (
-          currentPath !== `/ROOM/${leavingCode}` &&
-          remoteRoomController.isAttachedToRoom(leavingCode)
-        ) {
-          remoteRoomController.leaveRoom();
+        if (currentPath !== `/ROOM/${leavingCode}`) {
+          if (remoteRoomController.isAttachedToRoom(leavingCode)) {
+            remoteRoomController.leaveRoom();
+          } else {
+            remoteRoomController.clearRoomError();
+            remoteRoomController.clearKicked();
+          }
         }
       }, 0);
       pendingRoomLeaveTimers.set(leavingCode, timer);
@@ -491,12 +495,14 @@ export function RoomTablePage() {
           <div className="mt-5 flex justify-center gap-2">
             <Link
               to="/lobby"
+              onClick={remoteRoomController.clearRoomError}
               className="rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-accent)] px-4 py-2 text-xs font-semibold text-[var(--hz-accent-text)] transition-opacity hover:opacity-88 hz-focus-ring"
             >
               Open Tables Lobby
             </Link>
             <Link
               to="/"
+              onClick={remoteRoomController.clearRoomError}
               className="rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface)] px-4 py-2 text-xs font-semibold text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] hz-focus-ring"
             >
               Home

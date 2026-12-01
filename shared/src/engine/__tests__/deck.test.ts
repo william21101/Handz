@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   calculateHcp,
   cardEquals,
@@ -7,6 +7,7 @@ import {
   dealHands,
   getSuitDisplayOrder,
   mulberry32,
+  randomSeed,
   shuffleDeck,
   sortHand,
 } from '../deck.js';
@@ -172,5 +173,44 @@ describe('deck', () => {
     const arr = getSuitDisplayOrder('H', false);
     arr.reverse();
     expect(getSuitDisplayOrder('H', false)).toEqual(['H', 'S', 'D', 'C']);
+  });
+
+  it('randomSeed uses Web Crypto for positive 31-bit seeds and falls back when crypto is unavailable', () => {
+    for (let i = 0; i < 20; i++) {
+      const s = randomSeed();
+      expect(Number.isInteger(s)).toBe(true);
+      expect(s).toBeGreaterThanOrEqual(1);
+      expect(s).toBeLessThanOrEqual(0x7fffffff);
+    }
+
+    const cases: Array<[number, number]> = [
+      [0x00000000, 1],
+      [0x80000000, 1],
+      [0x8000002a, 42],
+      [0xffffffff, 0x7fffffff],
+    ];
+    for (const [raw, expected] of cases) {
+      const getRandomValues = vi.fn((arr: Uint32Array) => {
+        arr[0] = raw;
+        return arr;
+      });
+      vi.stubGlobal('crypto', { getRandomValues });
+      try {
+        expect(randomSeed()).toBe(expected);
+        expect(getRandomValues).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    vi.stubGlobal('crypto', undefined);
+    try {
+      const fallback = randomSeed();
+      expect(Number.isInteger(fallback)).toBe(true);
+      expect(fallback).toBeGreaterThanOrEqual(1);
+      expect(fallback).toBeLessThanOrEqual(0x7fffffff);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

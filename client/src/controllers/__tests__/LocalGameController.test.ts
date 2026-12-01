@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RANKS,
   baselineBot,
-  createDeck,
   type BotStrategy,
   type Card,
   type Seat,
@@ -47,35 +46,6 @@ function makeSingletonDummyHands(): Record<Seat, Card[]> {
   return { N: nHand, E: eHand, S: sHand, W: wHand };
 }
 
-function card(suit: Suit, rank: Card['rank']): Card {
-  return { suit, rank };
-}
-
-function makeHandsFromFixed(
-  fixed: Partial<Record<Seat, Card[]>>,
-): Record<Seat, Card[]> {
-  const used = new Set<string>();
-  const hands: Record<Seat, Card[]> = { N: [], E: [], S: [], W: [] };
-  for (const seat of ['N', 'E', 'S', 'W'] as const) {
-    for (const c of fixed[seat] ?? []) {
-      const key = `${c.suit}:${c.rank}`;
-      if (used.has(key)) {
-        throw new Error(`Duplicate card ${key} in test deal`);
-      }
-      used.add(key);
-      hands[seat].push(c);
-    }
-  }
-  const remaining = createDeck().filter((c) => !used.has(`${c.suit}:${c.rank}`));
-  let cursor = 0;
-  for (const seat of ['N', 'E', 'S', 'W'] as const) {
-    while (hands[seat].length < 13) {
-      hands[seat].push(remaining[cursor++]!);
-    }
-  }
-  return hands;
-}
-
 function playToScored(ctrl: LocalGameController, botMs = 100, pauseMs = 500): void {
   let safety = 0;
   while (ctrl.getSnapshot().view.phase !== 'scored' && safety < 300) {
@@ -115,10 +85,10 @@ describe('LocalGameController', () => {
     const initial = ctrl.getSnapshot();
     expect(initial.mode).toBe('quick');
     expect(initial.view.phase).toBe('playing');
+    expect(initial.view.seed).toBeNull();
     expect(initial.view.contract?.declarer).toBe('S');
     expect(initial.seats.S.nickname).toBe('Alex');
     expect(initial.view.dummyRevealed).toBe(false);
-    expect(initial.canUndoTrick).toBe(false);
     expect(initial.sessionScore).toEqual({ ns: 0, ew: 0, handsPlayed: 0 });
     expect(initial.handHistory).toHaveLength(0);
 
@@ -181,20 +151,22 @@ describe('LocalGameController', () => {
     expect(finalSnap.handHistory).toHaveLength(1);
     expect(finalSnap.handHistory[0]?.seed).toBe(finalSnap.view.seed);
 
-    // Replaying the same deal preserves seed/dealNumber and does NOT re-record stats
+    // Replaying the same deal preserves seed/dealNumber (masked until scored) and does NOT re-record stats
     const originalSeed = finalSnap.view.seed;
+    expect(originalSeed).toBe(12345);
     const originalDealNumber = finalSnap.view.dealNumber;
     ctrl.replayHand();
     const replayed = ctrl.getSnapshot();
     expect(replayed.view.phase).toBe('playing');
-    expect(replayed.view.seed).toBe(originalSeed);
+    expect(replayed.view.seed).toBeNull();
     expect(replayed.view.dealNumber).toBe(originalDealNumber);
     expect(replayed.view.nsTricks).toBe(0);
     expect(replayed.view.ewTricks).toBe(0);
 
-    // Play the replayed deal to completion and confirm stats/session/history are not double-counted
+    // Play the replayed deal to completion and confirm seed matches originalSeed and stats/session/history are not double-counted
     playToScored(ctrl, 100, 500);
     expect(ctrl.getSnapshot().view.phase).toBe('scored');
+    expect(ctrl.getSnapshot().view.seed).toBe(originalSeed);
     expect(onHandScored).toHaveBeenCalledTimes(1);
     expect(ctrl.getSnapshot().sessionScore.handsPlayed).toBe(1);
     expect(ctrl.getSnapshot().handHistory).toHaveLength(1);
@@ -334,7 +306,7 @@ describe('LocalGameController', () => {
     ctrl.dispose();
   });
 
-  it('supports undoTrick mid-trick and after trick completion, and replayFromTrick without double-counting', () => {
+  it('supports replayFromTrick without double-counting stats or handHistory', () => {
     const onHandScored = vi.fn();
     const ctrl = new LocalGameController({
       mode: 'quick',
@@ -342,38 +314,6 @@ describe('LocalGameController', () => {
       timings: { botMoveMs: 50, trickPauseMs: 200 },
       onHandScored,
     });
-
-    // Before human has played in Trick 1, cannot undo
-    expect(ctrl.getSnapshot().canUndoTrick).toBe(false);
-    vi.advanceTimersByTime(50); // W leads
-    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
-    expect(ctrl.getSnapshot().canUndoTrick).toBe(false);
-
-    // Human plays North's card (mid-trick 1) -> canUndoTrick becomes true
-    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
-    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(2);
-    expect(ctrl.getSnapshot().canUndoTrick).toBe(true);
-
-    // Undo mid-trick rewinds to start of Trick 1
-    ctrl.undoTrick();
-    expect(ctrl.getSnapshot().view.completedTricksCount).toBe(0);
-    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
-    expect(ctrl.getSnapshot().canUndoTrick).toBe(false);
-    expect(ctrl.getSnapshot().errorToast?.message).toContain('Rewound to Trick 1');
-
-    // Play Trick 1 to completion (into trick pause)
-    vi.advanceTimersByTime(50); // W leads
-    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!); // N
-    vi.advanceTimersByTime(50); // E
-    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!); // S -> trick 1 paused
-    expect(ctrl.getSnapshot().isTrickPaused).toBe(true);
-    expect(ctrl.getSnapshot().canUndoTrick).toBe(true);
-
-    // Undo during trick pause clears pause and rewinds to Trick 1 start
-    ctrl.undoTrick();
-    expect(ctrl.getSnapshot().isTrickPaused).toBe(false);
-    expect(ctrl.getSnapshot().view.completedTricksCount).toBe(0);
-    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
 
     // Play the entire deal to scored
     playToScored(ctrl, 50, 200);
@@ -386,6 +326,7 @@ describe('LocalGameController', () => {
     ctrl.replayFromTrick(3);
     const rewound = ctrl.getSnapshot();
     expect(rewound.view.phase).toBe('playing');
+    expect(rewound.view.seed).toBeNull();
     expect(rewound.view.completedTricksCount).toBe(3);
     expect(rewound.view.currentTrick).toHaveLength(0);
     expect(rewound.view.nsTricks + rewound.view.ewTricks).toBe(3);
@@ -394,6 +335,7 @@ describe('LocalGameController', () => {
     // Finish the replayed deal — must NOT double-count stats/sessionScore/handHistory
     playToScored(ctrl, 50, 200);
     expect(ctrl.getSnapshot().view.phase).toBe('scored');
+    expect(ctrl.getSnapshot().view.seed).toBe(12345);
     expect(onHandScored).toHaveBeenCalledTimes(1);
     expect(ctrl.getSnapshot().sessionScore.handsPlayed).toBe(1);
     expect(ctrl.getSnapshot().handHistory).toHaveLength(1);
@@ -480,59 +422,6 @@ describe('LocalGameController', () => {
     vi.advanceTimersByTime(120);
     expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(2);
     expect(ctrl.getSnapshot().view.currentTurn).toBe('E');
-
-    ctrl.dispose();
-  });
-
-  it('provides coach hints across bidding, choose_strain, and playing phases', () => {
-    const ctrl = new LocalGameController({
-      mode: 'bidding',
-      level: 2,
-      seed: 999,
-      dealer: 'S',
-      bot: passOnlyBot,
-      timings: { botMoveMs: 50, trickPauseMs: 200 },
-    });
-
-    // Bidding phase hint when South can act
-    ctrl.requestHint();
-    expect(ctrl.getSnapshot().errorToast?.tone).toBe('info');
-    expect(ctrl.getSnapshot().errorToast?.message).toContain('Coach:');
-
-    // Placing a bid immediately clears the stale coach hint toast
-    ctrl.makeBid('1');
-    expect(ctrl.getSnapshot().errorToast).toBeNull();
-
-    // Request hint while waiting on W (not South's turn)
-    ctrl.requestHint();
-    expect(ctrl.getSnapshot().errorToast?.message).toContain('Wait for your turn');
-
-    // Advance W, N, E passes -> choose_strain phase
-    vi.advanceTimersByTime(50);
-    vi.advanceTimersByTime(50);
-    vi.advanceTimersByTime(50);
-    expect(ctrl.getSnapshot().view.phase).toBe('choose_strain');
-
-    ctrl.requestHint();
-    expect(ctrl.getSnapshot().errorToast?.tone).toBe('info');
-    expect(ctrl.getSnapshot().errorToast?.message).toContain('Coach: Choose');
-
-    // Choosing a strain immediately clears the coach hint toast
-    ctrl.chooseStrain('S');
-    expect(ctrl.getSnapshot().errorToast).toBeNull();
-
-    // W leads -> playing phase hint for Dummy (North)
-    vi.advanceTimersByTime(50);
-    expect(ctrl.getSnapshot().view.phase).toBe('playing');
-    expect(ctrl.getSnapshot().view.canAct).toBe(true);
-
-    ctrl.requestHint();
-    expect(ctrl.getSnapshot().errorToast?.tone).toBe('info');
-    expect(ctrl.getSnapshot().errorToast?.message).toContain('Coach:');
-
-    // Playing a card immediately clears the coach hint toast
-    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
-    expect(ctrl.getSnapshot().errorToast).toBeNull();
 
     ctrl.dispose();
   });
@@ -642,158 +531,6 @@ describe('LocalGameController', () => {
     expect(afterLead.view.currentTurn).toBe('N');
     expect(afterLead.view.canAct).toBe(true);
     expect(afterLead.view.dummyRevealed).toBe(true);
-
-    ctrl.dispose();
-  });
-
-  it('uses Level 9 Coach hint copy for Takeout Double (X), Stayman 2C, and strong 2C opening', () => {
-    // 1. Level 9 Takeout Double over opponent's 1H opening
-    const takeoutHands = makeHandsFromFixed({
-      E: [
-        card('H', 14), card('H', 13), card('H', 12), card('H', 11), card('H', 10),
-        card('D', 14), card('C', 14),
-        card('S', 3), card('S', 2), card('D', 5), card('D', 4), card('C', 4), card('C', 2),
-      ],
-      S: [
-        card('S', 14), card('S', 13), card('S', 12), card('S', 4),
-        card('H', 2),
-        card('D', 13), card('D', 12), card('D', 7), card('D', 6),
-        card('C', 9), card('C', 8), card('C', 7), card('C', 6),
-      ],
-    });
-
-    const takeoutCtrl = new LocalGameController({
-      mode: 'bidding',
-      level: 9,
-      seed: 9001,
-      dealer: 'E',
-      hands: takeoutHands,
-      timings: { botMoveMs: 50, trickPauseMs: 200 },
-    });
-
-    // East opens 1H -> South's turn
-    vi.advanceTimersByTime(50);
-    expect(takeoutCtrl.getSnapshot().view.auction[0]?.bid).toBe('1H');
-    expect(takeoutCtrl.getSnapshot().view.currentTurn).toBe('S');
-
-    takeoutCtrl.requestHint();
-    expect(takeoutCtrl.getSnapshot().errorToast?.message).toBe(
-      'Coach: Takeout Double (X) — 12+ HCP with support for unbid suits; asks Partner to bid their best suit.',
-    );
-    expect(takeoutCtrl.getSnapshot().hintCard).toBeNull();
-    takeoutCtrl.dispose();
-
-    // 2. Level 9 Stayman 2C after Partner opens 1NT
-    const staymanHands = makeHandsFromFixed({
-      N: [
-        card('S', 14), card('S', 12), card('S', 5), card('S', 2),
-        card('H', 13), card('H', 11), card('H', 4),
-        card('D', 13), card('D', 12), card('D', 3),
-        card('C', 11), card('C', 6), card('C', 5),
-      ],
-      E: [
-        card('S', 8), card('S', 7), card('S', 6),
-        card('H', 9), card('H', 7), card('H', 6), card('H', 5),
-        card('D', 9), card('D', 8), card('D', 4),
-        card('C', 10), card('C', 8), card('C', 2),
-      ],
-      S: [
-        card('S', 13), card('S', 11), card('S', 9), card('S', 3),
-        card('H', 12), card('H', 8), card('H', 2),
-        card('D', 14), card('D', 7), card('D', 6),
-        card('C', 9), card('C', 4), card('C', 3),
-      ],
-    });
-
-    const staymanCtrl = new LocalGameController({
-      mode: 'bidding',
-      level: 9,
-      seed: 9002,
-      dealer: 'N',
-      hands: staymanHands,
-      timings: { botMoveMs: 50, trickPauseMs: 200 },
-    });
-
-    // North opens 1NT, East passes -> South's turn
-    vi.advanceTimersByTime(50);
-    vi.advanceTimersByTime(50);
-    expect(staymanCtrl.getSnapshot().view.auction[0]?.bid).toBe('1NT');
-    expect(staymanCtrl.getSnapshot().view.currentTurn).toBe('S');
-
-    staymanCtrl.requestHint();
-    expect(staymanCtrl.getSnapshot().errorToast?.message).toBe(
-      'Coach: Bid 2♣ (Stayman) — asks Partner if they hold a 4-card major.',
-    );
-    expect(staymanCtrl.getSnapshot().hintCard).toBeNull();
-    staymanCtrl.dispose();
-
-    // 3. Level 9 strong artificial 2C opening (22+ HCP)
-    const strong2CHands = makeHandsFromFixed({
-      S: [
-        card('S', 14), card('S', 13), card('S', 12), card('S', 11), card('S', 5),
-        card('H', 14), card('H', 13), card('H', 12), card('H', 4),
-        card('D', 14), card('D', 3),
-        card('C', 5), card('C', 2),
-      ],
-    });
-
-    const strong2CCtrl = new LocalGameController({
-      mode: 'bidding',
-      level: 9,
-      seed: 9003,
-      dealer: 'S',
-      hands: strong2CHands,
-      timings: { botMoveMs: 50, trickPauseMs: 200 },
-    });
-
-    strong2CCtrl.requestHint();
-    expect(strong2CCtrl.getSnapshot().errorToast?.message).toBe(
-      'Coach: Open 2♣ — artificial strong forcing opening (22+ HCP).',
-    );
-    expect(strong2CCtrl.getSnapshot().hintCard).toBeNull();
-    strong2CCtrl.dispose();
-  });
-
-  it('sets hintCard during play hints and clears it on card play, undo, and toast auto-dismiss', () => {
-    const ctrl = new LocalGameController({
-      mode: 'quick',
-      seed: 12345,
-      timings: { botMoveMs: 50, trickPauseMs: 200 },
-    });
-
-    expect(ctrl.getSnapshot().hintCard).toBeNull();
-
-    // W leads opening card -> N (Dummy, controlled by South) to act
-    vi.advanceTimersByTime(50);
-    expect(ctrl.getSnapshot().view.currentTurn).toBe('N');
-    expect(ctrl.getSnapshot().view.canAct).toBe(true);
-
-    // Request hint -> hintCard set to a legal card
-    ctrl.requestHint();
-    const afterHint = ctrl.getSnapshot();
-    expect(afterHint.hintCard).not.toBeNull();
-    expect(afterHint.view.legalCards).toContainEqual(afterHint.hintCard);
-
-    // Toast auto-dismiss (5200ms) also clears hintCard
-    vi.advanceTimersByTime(5200);
-    expect(ctrl.getSnapshot().errorToast).toBeNull();
-    expect(ctrl.getSnapshot().hintCard).toBeNull();
-
-    // Request hint again and play the recommended card -> clears hintCard immediately
-    ctrl.requestHint();
-    const hintedDummyCard = ctrl.getSnapshot().hintCard;
-    expect(hintedDummyCard).not.toBeNull();
-    ctrl.playCard(hintedDummyCard!);
-    expect(ctrl.getSnapshot().hintCard).toBeNull();
-    expect(ctrl.getSnapshot().errorToast).toBeNull();
-
-    // Advance East -> South's turn -> request hint -> undoTrick clears hintCard
-    vi.advanceTimersByTime(50);
-    expect(ctrl.getSnapshot().view.currentTurn).toBe('S');
-    ctrl.requestHint();
-    expect(ctrl.getSnapshot().hintCard).not.toBeNull();
-    ctrl.undoTrick();
-    expect(ctrl.getSnapshot().hintCard).toBeNull();
 
     ctrl.dispose();
   });

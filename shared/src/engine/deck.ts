@@ -156,9 +156,16 @@ export function cloneHands(
 }
 
 /**
- * Generates a positive 32-bit integer seed.
+ * Generates a positive 31-bit integer seed using Web Crypto when available,
+ * falling back to Math.random() in non-crypto environments.
  */
 export function randomSeed(): number {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    cryptoApi.getRandomValues(buf);
+    return (buf[0]! & 0x7fffffff) || 1;
+  }
   return Math.floor(Math.random() * 0x7ffffffe) + 1;
 }
 

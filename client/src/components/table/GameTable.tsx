@@ -220,7 +220,7 @@ export function GameTable({
   }, [view.auction.length, auctionOpen]);
 
   // Subtle synthesized Web Audio feedback on game state transitions
-  const dealKey = `${view.dealNumber}:${view.seed}`;
+  const dealKey = `${view.dealNumber}:${view.mode}:${view.level}:${view.dealer}`;
 
   // Dismiss inline last-trick indicator when the next trick completes, phase changes, or deal changes
   // (keeps it visible while a live trick is in progress so you can compare both side by side)

@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Moon, Plus, Sun, Users } from 'lucide-react';
-import { PlayingCard } from '../components/cards/PlayingCard';
+import { StaticPlayingCard } from '../components/cards/StaticPlayingCard';
 import { SuitIcon } from '../components/cards/SuitIcon';
 import { Toast } from '../components/common/Toast';
 import { PlayLevelSplitButton } from '../components/home/PlayLevelSplitButton';
-import { remoteRoomController } from '../controllers/RemoteRoomController';
 import { getSanitizedNickname, useAppStore } from '../store/useAppStore';
 
 const HERO_CARDS = [
@@ -46,6 +45,9 @@ export function HomePage() {
     setCreatingRoom(true);
     setToastMsg(null);
     try {
+      const { remoteRoomController } = await import(
+        '../controllers/RemoteRoomController'
+      );
       const code = await remoteRoomController.createRoom(
         getSanitizedNickname(nickname),
         'bidding',
@@ -141,11 +143,10 @@ export function HomePage() {
                 }}
                 className="absolute"
               >
-                <PlayingCard
+                <StaticPlayingCard
                   card={{ suit: item.suit, rank: item.rank }}
                   size="sm"
                   fourColorDeck={prefs.fourColorDeck}
-                  interactive={false}
                 />
               </div>
             ))}

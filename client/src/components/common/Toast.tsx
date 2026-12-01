@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 
 export type ToastTone = 'info' | 'warning' | 'success' | 'error';
@@ -43,38 +42,32 @@ export function Toast({
       aria-atomic="true"
       className={`pointer-events-none fixed inset-x-0 top-[4.75rem] z-50 flex justify-center px-4 md:top-16 ${className}`}
     >
-      <AnimatePresence>
-        {message && (
-          <motion.div
-            key={message}
-            initial={{ opacity: 0, y: -10, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.97 }}
-            transition={{ duration: 0.18 }}
-            role="status"
-            className={`pointer-events-auto flex max-w-sm items-center gap-2 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--hz-text)] shadow-[var(--hz-sheet-shadow)]`}
-          >
-            {tone === 'success' ? (
-              <CheckCircle2 className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
-            ) : tone === 'info' ? (
-              <Info className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
-            ) : (
-              <AlertCircle className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
-            )}
-            <span className="leading-snug">{message}</span>
-            {onDismiss && (
-              <button
-                type="button"
-                onClick={onDismiss}
-                aria-label="Dismiss notification"
-                className="ml-1 rounded-full p-0.5 text-[var(--hz-text-muted)] transition-colors hover:bg-[var(--hz-surface-hover)] hover:text-[var(--hz-text)] hz-focus-ring"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {message && (
+        <div
+          key={message}
+          role="status"
+          className="hz-toast-enter pointer-events-auto flex max-w-sm items-center gap-2 rounded-full border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--hz-text)] shadow-[var(--hz-sheet-shadow)]"
+        >
+          {tone === 'success' ? (
+            <CheckCircle2 className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
+          ) : tone === 'info' ? (
+            <Info className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
+          ) : (
+            <AlertCircle className={`h-4 w-4 shrink-0 ${styles.iconColor}`} />
+          )}
+          <span className="leading-snug">{message}</span>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Dismiss notification"
+              className="ml-1 rounded-full p-0.5 text-[var(--hz-text-muted)] transition-colors hover:bg-[var(--hz-surface-hover)] hover:text-[var(--hz-text)] hz-focus-ring"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1105,7 +1105,7 @@ function buildFactSheets(state: GameState): {
 
 /**
  * Produces a fair-information SanitizedGameView for `viewerSeat` (or null for spectator).
- * Strictly hides other players' hands and hidden/flipped fact sheets.
+ * Strictly hides other players' hands, hidden/flipped fact sheets, and the deal seed until scored.
  */
 export function sanitizeViewForSeat(
   state: GameState,
@@ -1236,6 +1236,6 @@ export function sanitizeViewForSeat(
     phase: state.phase,
     dealer: state.dealer,
     dealNumber: state.dealNumber,
-    seed: state.seed,
+    seed: state.phase === 'scored' ? state.seed : null,
   };
 }

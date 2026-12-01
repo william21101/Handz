@@ -4,6 +4,7 @@ import type {
   BidEntry,
   Card,
   HandScore,
+  RoomSnapshot,
   SanitizedGameView,
   Seat,
   SeatInfo,
@@ -16,7 +17,11 @@ import { GameTable } from '../table/GameTable';
 import { HandFan } from '../table/HandFan';
 import { PlayedCardsRow } from '../table/PlayedCardsRow';
 import { ScoringSheet } from '../table/ScoringSheet';
+import { TableChatDrawer } from '../table/TableChatDrawer';
 import { TopBarHud } from '../table/TopBarHud';
+import { TutorialCoach } from '../tutorial/TutorialCoach';
+import { TUTORIAL_LESSONS } from '../tutorial/tutorialData';
+import { RoomLobbyPage } from '../../pages/RoomLobbyPage';
 import {
   DEFAULT_UI_PREFERENCES,
   getSuitDisplayOrder,
@@ -1197,5 +1202,248 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
       });
       vi.resetModules();
     }
+  });
+
+  it('TableChatDrawer uses accurate chat status copy without assuming table visibility', () => {
+    const { rerender } = render(
+      <TableChatDrawer
+        open
+        messages={[]}
+        allowFreeChat={true}
+        onClose={() => {}}
+        onSendChat={() => {}}
+      />,
+    );
+
+    const drawer = screen.getByTestId('table-chat-drawer');
+    expect(drawer.textContent).toContain('Quick phrases & free chat');
+    expect(drawer.textContent).not.toContain('Private table');
+    expect(drawer.textContent).not.toContain('Public table');
+    expect(drawer.textContent).not.toContain('public tables');
+
+    rerender(
+      <TableChatDrawer
+        open
+        messages={[]}
+        allowFreeChat={false}
+        onClose={() => {}}
+        onSendChat={() => {}}
+      />,
+    );
+
+    const lockedDrawer = screen.getByTestId('table-chat-drawer');
+    expect(lockedDrawer.textContent).toContain('Quick phrases only');
+    expect(lockedDrawer.textContent).toContain('Free-text chat is disabled by the host.');
+    expect(lockedDrawer.textContent).not.toContain('Private table');
+    expect(lockedDrawer.textContent).not.toContain('Public table');
+    expect(lockedDrawer.textContent).not.toContain('public tables');
+  });
+
+  it('TopBarHud restores focus to the Settings toggle button when closing Settings popover with Escape', () => {
+    render(
+      <TopBarHud
+        view={makeBaseView()}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+
+    const settingsBtn = screen.getByRole('button', { name: 'Table settings' });
+    fireEvent.click(settingsBtn);
+    expect(screen.getByTestId('settings-popover')).toBeTruthy();
+
+    // Move focus inside the popover before dismissing with Escape
+    const fourColorSwitch = screen.getByRole('switch', { name: /4-Color Deck/i });
+    fourColorSwitch.focus();
+    expect(document.activeElement).toBe(fourColorSwitch);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('settings-popover')).toBeNull();
+    expect(document.activeElement).toBe(settingsBtn);
+  });
+
+  it('TutorialCoach anchors below top HUD on mobile (not overlapping HandFan) and supports collapse/expand', () => {
+    const firstStep = TUTORIAL_LESSONS[0]!.steps[0]!;
+    const { rerender } = render(
+      <TutorialCoach
+        lessonIndex={0}
+        stepIndex={0}
+        status="prompt"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+
+    const coachWrapper = screen.getByTestId('tutorial-coach');
+    expect(coachWrapper.className).toContain('top-[6.25rem]');
+    expect(coachWrapper.className).toContain('bottom-auto');
+    expect(coachWrapper.className).toContain('sm:top-auto');
+    expect(coachWrapper.className).toContain('sm:bottom-5');
+    expect(coachWrapper.className).not.toContain('bottom-3');
+
+    const toggleBtn = screen.getByTestId('tutorial-coach-toggle');
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(firstStep.instruction)).toBeTruthy();
+
+    // Collapse on mobile
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(firstStep.instruction)).toBeNull();
+
+    // Expand back
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(firstStep.instruction)).toBeTruthy();
+
+    // Collapsing then receiving step_complete auto-expands so learner sees Continue
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    rerender(
+      <TutorialCoach
+        lessonIndex={0}
+        stepIndex={0}
+        status="step_complete"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('tutorial-coach-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: /Continue|Next/i })).toBeTruthy();
+  });
+
+  it('GameTable plays Trick 13 win sound and avoids remounting PlayedCardsRow when seed transitions null -> integer at scored', () => {
+    const trickWinSpy = vi
+      .spyOn(soundUtils, 'playTrickWinSound')
+      .mockImplementation(() => {});
+
+    const makeCompletedTrick = (index: number) => ({
+      index,
+      leader: 'W' as Seat,
+      winner: 'S' as Seat,
+      plays: [
+        { seat: 'W' as Seat, card: { suit: 'C' as const, rank: 2 as const } },
+        { seat: 'N' as Seat, card: { suit: 'C' as const, rank: 3 as const } },
+        { seat: 'E' as Seat, card: { suit: 'C' as const, rank: 4 as const } },
+        { seat: 'S' as Seat, card: { suit: 'C' as const, rank: 14 as const } },
+      ],
+    });
+
+    const first12Tricks = Array.from({ length: 12 }, (_, idx) => makeCompletedTrick(idx));
+    const all13Tricks = [...first12Tricks, makeCompletedTrick(12)];
+    const finalScore: HandScore = {
+      contract: { level: 4, strain: 'S', declarer: 'S', doubled: 'none', vulnerable: false },
+      declarerSide: 'NS',
+      targetTricks: 10,
+      tricksWon: 13,
+      made: true,
+      overtricks: 3,
+      undertricks: 0,
+      declarerPoints: 510,
+      nsDelta: 510,
+      ewDelta: 0,
+      breakdown: [{ label: 'Contract made (+3)', points: 510 }],
+    };
+
+    try {
+      const { rerender } = render(
+        <GameTable
+          view={makeBaseView({
+            dealNumber: 5,
+            seed: null,
+            phase: 'playing',
+            completedTricksCount: 12,
+            completedTricks: first12Tricks,
+            lastTrick: first12Tricks[11]!,
+            nsTricks: 12,
+            ewTricks: 0,
+          })}
+          seats={SEATS_FIXTURE}
+          prefs={{ ...DEFAULT_UI_PREFERENCES, soundEnabled: true }}
+          onChangePrefs={() => {}}
+        />,
+      );
+
+      expect(trickWinSpy).not.toHaveBeenCalled();
+      const firstPlayedCardNode = screen.getByTestId('played-card-0').firstElementChild;
+      expect(firstPlayedCardNode).toBeTruthy();
+
+      // Trick 13 finishes: phase -> scored and seed unmasks from null -> 987654
+      rerender(
+        <GameTable
+          view={makeBaseView({
+            dealNumber: 5,
+            seed: 987654,
+            phase: 'scored',
+            canAct: false,
+            completedTricksCount: 13,
+            completedTricks: all13Tricks,
+            lastTrick: all13Tricks[12]!,
+            nsTricks: 13,
+            ewTricks: 0,
+            score: finalScore,
+          })}
+          seats={SEATS_FIXTURE}
+          prefs={{ ...DEFAULT_UI_PREFERENCES, soundEnabled: true }}
+          onChangePrefs={() => {}}
+        />,
+      );
+
+      expect(trickWinSpy).toHaveBeenCalledTimes(1);
+      // PlayedCardsRow stays mounted (same DOM node) across seed unmasking
+      expect(screen.getByTestId('played-card-0').firstElementChild).toBe(
+        firstPlayedCardNode,
+      );
+    } finally {
+      trickWinSpy.mockRestore();
+    }
+  });
+
+  it('RoomLobbyPage marks connection status dots with role=img and displays Offline badges for disconnected players', () => {
+    const roomFixture: RoomSnapshot = {
+      code: 'K7MX9P',
+      visibility: 'private',
+      mode: 'bidding',
+      level: 4,
+      status: 'waiting',
+      hostId: 'p1',
+      seatsLocked: false,
+      allowFreeChat: true,
+      yourPlayerId: 'p1',
+      yourSeat: 'S',
+      createdAt: Date.now(),
+      seats: {
+        N: { seat: 'N', type: 'human', playerId: 'p2', nickname: 'Alex', connected: false },
+        E: { seat: 'E', type: 'bot', playerId: null, nickname: 'East Bot', connected: true },
+        S: { seat: 'S', type: 'human', playerId: 'p1', nickname: 'Sam', connected: true },
+        W: { seat: 'W', type: 'open', playerId: null, nickname: null, connected: false },
+      },
+      members: [
+        { playerId: 'p1', nickname: 'Sam', seat: 'S', connected: true, isHost: true },
+        { playerId: 'p2', nickname: 'Alex', seat: 'N', connected: false, isHost: false },
+      ],
+    };
+
+    render(
+      <RoomLobbyPage
+        room={roomFixture}
+        connectionStatus="connected"
+        errorToast={null}
+        onLeave={() => {}}
+      />,
+    );
+
+    const connectedDots = screen.getAllByRole('img', { name: 'Connected' });
+    const disconnectedDots = screen.getAllByRole('img', { name: 'Disconnected' });
+    expect(connectedDots.length).toBe(2);
+    expect(disconnectedDots.length).toBe(2);
+
+    expect(screen.getByTestId('seat-offline-N').textContent).toBe('Offline');
+    expect(screen.queryByTestId('seat-offline-S')).toBeNull();
+    expect(screen.getByTestId('member-offline-p2').textContent).toBe('Offline');
+    expect(screen.queryByTestId('member-offline-p1')).toBeNull();
   });
 });

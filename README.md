@@ -4,7 +4,7 @@
 
 ## Features
 
-- **Play Solo (Instant)**: Jump straight into a deal locally against the shared `@handz/shared` game engine and smart fair-information bot—zero login wall, zero latency. Includes **Deal Inspector** (full 4-hand & trick-by-trick post-hand review), **Auction History**, **Hint**, **Undo / Replay from Trick**, **Claim Remaining Tricks**, **Session Score**, and **Hand History**.
+- **Play Solo (Instant)**: Jump straight into a deal locally against the shared `@handz/shared` game engine and smart fair-information bot—zero login wall, zero latency. Includes **Deal Inspector** (full 4-hand & trick-by-trick post-hand review), **Auction History**, **Replay from Trick**, **Claim Remaining Tricks**, **Session Score**, and **Hand History**.
 - **9-Level Progressive Bridge Curriculum**: Choose any level freely in Solo or Multiplayer to ramp smoothly from suit-count basics to full Contract Bridge:
 
 | Level | Title | Key Mechanics |
@@ -95,5 +95,7 @@ Override defaults with environment variables as needed:
 ```bash
 SERVICE_NAME=handz REGION=us-west1 PROJECT_ID=handz-bridge-261130 ./deploy.sh
 ```
+
+You can also pass an optional `ALLOWED_ORIGIN` environment variable (comma-separated list of allowed origins, e.g., `ALLOWED_ORIGIN=https://handz.example.com`) to restrict HTTP CORS and WebSocket `/ws` origins in production. When `ALLOWED_ORIGIN` is unset in production (`NODE_ENV=production`), WebSocket `/ws` upgrades with a cross-origin `Origin` header whose host does not match the request `Host` are rejected with HTTP 403.
 
 `deploy.sh` configures Cloud Run with `--session-affinity`, `--max-instances 1`, `--timeout 3600`, `--memory 512Mi`, and `--port 8080` so in-memory multiplayer WebSocket rooms remain persistent and low-latency with zero external database dependencies.

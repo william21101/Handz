@@ -200,7 +200,7 @@ export const SanitizedGameViewSchema: z.ZodType<SanitizedGameView> = z.object({
   phase: PhaseSchema,
   dealer: SeatSchema,
   dealNumber: z.number().int().min(1),
-  seed: z.number().int(),
+  seed: z.number().int().nullable(),
 });
 
 export const SeatInfoSchema = z.object({

@@ -98,6 +98,37 @@ function computeRemainingSuitTargets(
   return sum === view.cardCounts[seat] ? remaining : null;
 }
 
+function derivePublicViewSeed(view: SanitizedGameView): number {
+  let h = (2166136261 ^ view.dealNumber) >>> 0;
+  const mix = (n: number): void => {
+    h = Math.imul(h ^ (n >>> 0), 16777619) >>> 0;
+  };
+  const mixCard = (card: Card): void => {
+    const suitIdx =
+      card.suit === 'S' ? 1 : card.suit === 'H' ? 2 : card.suit === 'D' ? 3 : 4;
+    mix((suitIdx << 4) | card.rank);
+  };
+
+  mix(view.completedTricksCount);
+  for (const card of view.yourHand) {
+    mixCard(card);
+  }
+  if (view.dummyHand) {
+    mix(0xff);
+    for (const card of view.dummyHand) {
+      mixCard(card);
+    }
+  }
+  mix(0xfe);
+  for (const play of view.currentTrick) {
+    const seatIdx =
+      play.seat === 'N' ? 1 : play.seat === 'E' ? 2 : play.seat === 'S' ? 3 : 4;
+    mix(seatIdx);
+    mixCard(play.card);
+  }
+  return h || 1;
+}
+
 /**
  * Samples `count` full 4-hand worlds consistent with all fair-information
  * observations: viewer's hand, revealed dummy hand, played cards, remaining card
@@ -176,8 +207,9 @@ function sampleConsistentWorlds(
   const suitTargetsB = suitTargetsA
     ? null
     : computeRemainingSuitTargets(view, seatB);
+  const seedBasis = view.seed ?? derivePublicViewSeed(view);
   const baseSeed =
-    ((view.seed ^ (view.completedTricksCount * 2654435761) ^ (view.currentTrick.length * 97)) >>> 0) ||
+    ((seedBasis ^ (view.completedTricksCount * 2654435761) ^ (view.currentTrick.length * 97)) >>> 0) ||
     1;
   const rand = mulberry32(baseSeed);
 

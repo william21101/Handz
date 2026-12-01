@@ -82,6 +82,7 @@ export function TopBarHud({
 }: TopBarHudProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -91,7 +92,11 @@ export function TopBarHud({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSettingsOpen(false);
+        settingsBtnRef.current?.focus();
+      }
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -287,6 +292,7 @@ export function TopBarHud({
           {/* Settings popover */}
           <div className="relative" ref={settingsRef}>
             <button
+              ref={settingsBtnRef}
               type="button"
               onClick={() => setSettingsOpen((prev) => !prev)}
               aria-expanded={settingsOpen}

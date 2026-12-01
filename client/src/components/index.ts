@@ -1,6 +1,10 @@
 // Cards
 export { PlayingCard, type PlayingCardProps, type PlayingCardSize } from './cards/PlayingCard';
 export {
+  StaticPlayingCard,
+  type StaticPlayingCardProps,
+} from './cards/StaticPlayingCard';
+export {
   SuitIcon,
   getSuitColorClass,
   getSuitColorToken,
@@ -29,10 +33,6 @@ export {
   type AuctionHistoryPopoverProps,
 } from './table/AuctionHistoryPopover';
 export { PlayedCardsRow, type PlayedCardsRowProps } from './table/PlayedCardsRow';
-export {
-  LastTrickPopover,
-  type LastTrickPopoverProps,
-} from './table/LastTrickPopover';
 export { ScoringSheet, type ScoringSheetProps } from './table/ScoringSheet';
 export {
   ShortcutsModal,
@@ -59,12 +59,9 @@ export {
   cardKey,
   cardsEqual,
   formatCardAriaLabel,
-  formatShortCard,
   getDummySeat,
   getIllegalCardReason,
-  getMotionDuration,
   getPartnership,
-  getRelativePosition,
   getRelativeSeatMap,
   getSuitDisplayOrder,
   getTrickTarget,
@@ -72,7 +69,6 @@ export {
   groupCardsBySuit,
   isCardInList,
   partnerOf,
-  sortCardsForDisplay,
   type AnimationSpeed,
   type HandHistoryEntry,
   type RelativeSeatMap,

@@ -198,7 +198,7 @@ export interface GameState {
 
 /**
  * Fair-information view of a deal tailored to a specific viewer seat (or null for spectator).
- * Hidden hands and hidden/flipped fact sheets are omitted so clients cannot peek.
+ * Hidden hands, hidden/flipped fact sheets, and the deal seed are omitted until scored so clients cannot peek.
  */
 export interface SanitizedGameView {
   viewerSeat: Seat | null;
@@ -237,7 +237,8 @@ export interface SanitizedGameView {
   phase: Phase;
   dealer: Seat;
   dealNumber: number;
-  seed: number;
+  /** Deal PRNG seed; `null` until `phase === 'scored'` so clients cannot reconstruct hidden hands. */
+  seed: number | null;
 }
 
 export type SeatType = 'open' | 'human' | 'bot';

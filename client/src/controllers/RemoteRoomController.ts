@@ -332,7 +332,9 @@ export class RemoteRoomController implements GameController {
 
     const savedToken = useAppStore.getState().getSessionToken(roomCode);
     if (savedToken) {
-      this.reconnectFallback = { roomCode, nickname: cleanNick };
+      this.reconnectFallback = this.room
+        ? null
+        : { roomCode, nickname: cleanNick };
       this.send({
         type: 'RECONNECT_ROOM',
         roomCode,
@@ -521,7 +523,14 @@ export class RemoteRoomController implements GameController {
   };
 
   clearKicked = (): void => {
+    if (this.kickedReason === null) return;
     this.kickedReason = null;
+    this.emit();
+  };
+
+  clearRoomError = (): void => {
+    if (this.roomError === null) return;
+    this.roomError = null;
     this.emit();
   };
 
@@ -578,14 +587,15 @@ export class RemoteRoomController implements GameController {
 
   private maybeRecordRemoteHandHistory(view: SanitizedGameView): void {
     if (view.phase !== 'scored' || !view.score || !view.allHands) return;
-    const key = `${view.dealNumber}:${view.seed}`;
+    const seed = view.seed ?? 0;
+    const key = `${view.dealNumber}:${seed}`;
     if (this.recordedDealKeys.has(key)) return;
     this.recordedDealKeys.add(key);
 
     const entry: HandHistoryEntry = {
-      id: `remote-${this.activeRoomCode ?? 'room'}-${view.dealNumber}-${view.seed}-${this.handHistory.length + 1}`,
+      id: `remote-${this.activeRoomCode ?? 'room'}-${view.dealNumber}-${seed}-${this.handHistory.length + 1}`,
       dealNumber: view.dealNumber,
-      seed: view.seed,
+      seed,
       mode: view.mode,
       level: view.level,
       dealer: view.dealer,
@@ -681,10 +691,13 @@ export class RemoteRoomController implements GameController {
         const sameDeal =
           prevView !== null &&
           prevView.dealNumber === nextView.dealNumber &&
-          prevView.seed === nextView.seed;
+          prevView.dealer === nextView.dealer &&
+          (prevView.seed === null ||
+            nextView.seed === null ||
+            prevView.seed === nextView.seed);
         const trickJustCompleted =
           sameDeal &&
-          nextView.completedTricksCount > prevView.completedTricksCount &&
+          nextView.completedTricksCount === prevView.completedTricksCount + 1 &&
           nextView.currentTrick.length === 0 &&
           nextView.lastTrick !== null;
 
@@ -732,7 +745,8 @@ export class RemoteRoomController implements GameController {
           nextView.currentTrick.length > 0 ||
           !sameDeal ||
           nextView.phase === 'bidding' ||
-          nextView.phase === 'choose_strain'
+          nextView.phase === 'choose_strain' ||
+          nextView.phase === 'scored'
         ) {
           this.clearPausedTrick();
         }
@@ -808,17 +822,29 @@ export class RemoteRoomController implements GameController {
           reject(new Error(msg.message));
         }
 
-        if (
-          !this.room &&
-          (msg.code === 'ROOM_NOT_FOUND' ||
-            msg.code === 'ROOM_FULL' ||
-            msg.code === 'INVALID_SESSION')
-        ) {
-          if (this.activeRoomCode) {
+        const isTerminalRoomError =
+          msg.code === 'ROOM_NOT_FOUND' ||
+          (msg.code === 'INVALID_SESSION' && this.reconnectFallback === null) ||
+          (msg.code === 'ROOM_FULL' && !this.room);
+
+        if (isTerminalRoomError) {
+          const codeToClear = this.room?.code ?? this.activeRoomCode;
+          if (codeToClear) {
+            useAppStore.getState().clearSessionToken(codeToClear);
+          }
+          if (this.activeRoomCode && this.activeRoomCode !== codeToClear) {
             useAppStore.getState().clearSessionToken(this.activeRoomCode);
           }
+          this.outboundQueue = this.outboundQueue.filter(
+            (m) => m.type === 'SUBSCRIBE_LOBBY' || m.type === 'UNSUBSCRIBE_LOBBY',
+          );
+          this.clearReconnectTimer();
+          this.room = null;
+          this.view = null;
           this.activeRoomCode = null;
           this.reconnectFallback = null;
+          this.clearPausedTrick();
+          this.isJoining = false;
           this.roomError = { code: msg.code, message: msg.message };
         }
 

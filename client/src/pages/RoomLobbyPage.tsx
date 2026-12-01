@@ -83,14 +83,23 @@ function CompassSeatCard({
           {info.type === 'human' && (
             <>
               <span
+                role="img"
                 aria-label={info.connected ? 'Connected' : 'Disconnected'}
-                className={`h-1.5 w-1.5 rounded-full ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   info.connected ? 'bg-[var(--hz-highlight)]' : 'bg-[var(--hz-danger)]'
                 }`}
               />
               <span className="truncate font-medium text-[var(--hz-text)]">
                 {info.nickname ?? 'Player'}
               </span>
+              {!info.connected && (
+                <span
+                  data-testid={`seat-offline-${seat}`}
+                  className="shrink-0 rounded-full bg-[var(--hz-danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--hz-danger)]"
+                >
+                  Offline
+                </span>
+              )}
               {isYourSeat && (
                 <span className="text-[11px] font-semibold text-[var(--hz-highlight)]">
                   (You)
@@ -265,6 +274,7 @@ export function RoomLobbyPage({
 
             <span className="hidden items-center gap-1.5 px-1 text-xs text-[var(--hz-text-muted)] sm:inline-flex">
               <span
+                aria-hidden="true"
                 className={`h-1.5 w-1.5 rounded-full ${
                   isConnected ? 'bg-[var(--hz-highlight)]' : 'bg-[var(--hz-text-muted)]'
                 }`}
@@ -579,6 +589,8 @@ export function RoomLobbyPage({
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span
+                        role="img"
+                        aria-label={member.connected ? 'Connected' : 'Disconnected'}
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                           member.connected
                             ? 'bg-[var(--hz-highlight)]'
@@ -588,8 +600,19 @@ export function RoomLobbyPage({
                       <span className="truncate font-medium text-[var(--hz-text)]">
                         {member.nickname}
                       </span>
+                      {!member.connected && (
+                        <span
+                          data-testid={`member-offline-${member.playerId}`}
+                          className="shrink-0 rounded-full bg-[var(--hz-danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--hz-danger)]"
+                        >
+                          Offline
+                        </span>
+                      )}
                       {member.isHost && (
-                        <Crown className="h-3 w-3 shrink-0 text-[var(--hz-text-secondary)]" />
+                        <Crown
+                          aria-label="Room host"
+                          className="h-3 w-3 shrink-0 text-[var(--hz-text-secondary)]"
+                        />
                       )}
                     </div>
 

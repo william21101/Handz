@@ -49,7 +49,7 @@ export function TableChatDrawer({
 
   useEffect(() => {
     if (!open) return;
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    listEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [open, messages.length]);
 
   useEffect(() => {
@@ -102,8 +102,8 @@ export function TableChatDrawer({
                 </h2>
                 <p className="text-[11px] text-[var(--hz-text-muted)]">
                   {allowFreeChat
-                    ? 'Private table — Quick phrases & free chat'
-                    : 'Public table — Quick phrases only'}
+                    ? 'Quick phrases & free chat'
+                    : 'Quick phrases only'}
                 </p>
               </div>
               <button
@@ -199,7 +199,7 @@ export function TableChatDrawer({
               ) : (
                 <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-[var(--hz-border)] bg-[var(--hz-surface-subtle)] px-3 py-2 text-[11px] text-[var(--hz-text-muted)]">
                   <Lock className="h-3.5 w-3.5 shrink-0" />
-                  <span>Free-text chat is disabled on public tables.</span>
+                  <span>Free-text chat is disabled by the host.</span>
                 </div>
               )}
             </div>

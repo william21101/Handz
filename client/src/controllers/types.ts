@@ -26,9 +26,7 @@ export interface GameController {
   replayHand: () => void;
   skipTrickPause?: () => void;
   claimTricks?: () => void;
-  undoTrick?: () => void;
   replayFromTrick?: (trickIndex: number) => void;
-  requestHint?: () => void;
   returnToLobby?: () => void;
   sendChat?: (text: string) => void;
   sendQuickPhrase?: (phraseId: QuickPhraseId) => void;

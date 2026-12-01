@@ -55,6 +55,8 @@
   /* Crisp printed playing cards */
   --hz-card-face: #ffffff;
   --hz-card-face-edge: #121212;
+  --hz-card-dimmed-bg: #ebe7de;
+  --hz-card-dimmed-border: #b7b3a8;
   --hz-card-back-base: #121212;
   --hz-card-back-trim: #e7e3d8;
   --hz-card-shadow: 2px 2px 0 rgba(18, 18, 18, 0.11);
@@ -120,6 +122,8 @@
   /* Printed cards stay crisp white paper */
   --hz-card-face: #faf9f6;
   --hz-card-face-edge: #121212;
+  --hz-card-dimmed-bg: #cdc9c0;
+  --hz-card-dimmed-border: #76746e;
   --hz-card-back-base: #232323;
   --hz-card-back-trim: #a8a6a0;
   --hz-card-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
@@ -297,6 +301,22 @@ body {
 .hz-scroll::-webkit-scrollbar-thumb {
   background: var(--hz-border);
   border-radius: 9999px;
+}
+
+/* Lightweight toast entry animation (zero framer-motion) */
+@keyframes hz-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.hz-toast-enter {
+  animation: hz-toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

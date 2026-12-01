@@ -1,5 +1,4 @@
 import {
-  RANK_LABELS,
   cardEquals,
   cardKey,
   determineTrickWinner,
@@ -119,17 +118,6 @@ export function getRelativeSeatMap(viewerSeat: Seat | null): RelativeSeatMap {
   return { bottom, left, top, right };
 }
 
-export function getRelativePosition(
-  seat: Seat,
-  viewerSeat: Seat | null,
-): keyof RelativeSeatMap {
-  const map = getRelativeSeatMap(viewerSeat);
-  if (map.bottom === seat) return 'bottom';
-  if (map.left === seat) return 'left';
-  if (map.top === seat) return 'top';
-  return 'right';
-}
-
 export function getPartnership(seat: Seat): Partnership {
   return partnershipOf(seat);
 }
@@ -154,10 +142,6 @@ export function formatCardAriaLabel(card: Card): string {
   return `${RANK_FULL_NAMES[card.rank]} of ${SUIT_FULL_NAMES[card.suit]}`;
 }
 
-export function formatShortCard(card: Card): string {
-  return `${RANK_LABELS[card.rank]}${card.suit}`;
-}
-
 export function groupCardsBySuit(
   cards: readonly Card[],
   trumpSuit: Suit | null = null,
@@ -174,14 +158,6 @@ export function groupCardsBySuit(
   return order
     .map((suit) => ({ suit, cards: buckets[suit] }))
     .filter((group) => group.cards.length > 0);
-}
-
-export function sortCardsForDisplay(
-  cards: readonly Card[],
-  trumpSuit: Suit | null = null,
-  fourColorDeck = false,
-): Card[] {
-  return groupCardsBySuit(cards, trumpSuit, fourColorDeck).flatMap((g) => g.cards);
 }
 
 /**
@@ -220,8 +196,4 @@ export function getIllegalCardReason(
     return `Must follow ${SUIT_FULL_NAMES[leadPlay.card.suit]}`;
   }
   return 'That card cannot be played right now';
-}
-
-export function getMotionDuration(speed: AnimationSpeed, normalSec: number): number {
-  return speed === 'fast' ? Math.max(0.08, normalSec * 0.52) : normalSec;
 }

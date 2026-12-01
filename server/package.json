@@ -11,6 +11,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@fastify/compress": "^9.3.1",
     "@fastify/cors": "^11.0.0",
     "@fastify/helmet": "^13.2.0",
     "@fastify/static": "^11.0.0",

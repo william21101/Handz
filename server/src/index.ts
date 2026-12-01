@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import compress from '@fastify/compress';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import fastifyStatic from '@fastify/static';
@@ -30,12 +31,22 @@ export interface CreateServerOptions {
   trickCompleteDelayMs?: number;
   roomIdleTtlMs?: number;
   cleanupIntervalMs?: number;
+  /** Grace period in ms before auto-transferring host after disconnect. Default: 45_000 */
+  hostDisconnectGraceMs?: number;
+  /** TTL in ms before evicting stale disconnected members. Default: 5 * 60 * 1000 */
+  disconnectedMemberTtlMs?: number;
   /** Interval in ms for WebSocket ping/pong heartbeat. Default: 25_000 */
   heartbeatIntervalMs?: number;
   /** Max concurrent WebSocket connections per IP. Overrides rateLimit.maxConnectionsPerIp */
   maxConnectionsPerIp?: number;
   /** Explicit allow-list of Origin values; defaults to parsing process.env.ALLOWED_ORIGIN */
   allowedOrigins?: string[];
+  /**
+   * When true (default in NODE_ENV === 'production' if allowedOrigins is unset),
+   * rejects cross-origin /ws upgrade requests whose Origin host differs from Host.
+   * Pass false (or set ALLOWED_ORIGIN=*) to explicitly bypass.
+   */
+  enforceProductionOrigin?: boolean;
   /** Trust reverse-proxy X-Forwarded-For header; defaults to TRUST_PROXY or Cloud Run K_SERVICE */
   trustProxy?: boolean;
   rateLimit?: RateLimitConfig;
@@ -73,7 +84,12 @@ function resolveTrustProxy(override?: boolean): boolean {
   return false;
 }
 
-function resolveAllowedOrigins(override?: string[]): Set<string> | null {
+interface ResolvedOriginPolicy {
+  allowedOriginSet: Set<string> | null;
+  allowAnyOrigin: boolean;
+}
+
+function resolveAllowedOrigins(override?: string[]): ResolvedOriginPolicy {
   const rawList =
     override !== undefined
       ? override
@@ -82,14 +98,54 @@ function resolveAllowedOrigins(override?: string[]): Set<string> | null {
         : null;
 
   if (!rawList) {
-    return null;
+    return { allowedOriginSet: null, allowAnyOrigin: false };
   }
 
   const normalized = rawList
     .map((entry) => entry.trim().replace(/\/+$/, ''))
     .filter((entry) => entry.length > 0);
 
-  return normalized.length > 0 ? new Set(normalized) : null;
+  if (normalized.includes('*')) {
+    return { allowedOriginSet: null, allowAnyOrigin: true };
+  }
+
+  return {
+    allowedOriginSet: normalized.length > 0 ? new Set(normalized) : null,
+    allowAnyOrigin: false,
+  };
+}
+
+function isSameOriginHost(
+  rawOrigin: string | string[],
+  rawHost: string | undefined,
+): boolean {
+  if (typeof rawOrigin !== 'string' || typeof rawHost !== 'string') {
+    return false;
+  }
+  const trimmedOrigin = rawOrigin.trim();
+  const trimmedHost = rawHost.trim();
+  if (!trimmedOrigin || !trimmedHost || /[\s/@\\]/.test(trimmedHost)) {
+    return false;
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(trimmedOrigin);
+  } catch {
+    return false;
+  }
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  let hostUrl: URL;
+  try {
+    hostUrl = new URL(`${originUrl.protocol}//${trimmedHost}`);
+  } catch {
+    return false;
+  }
+
+  return originUrl.host.toLowerCase() === hostUrl.host.toLowerCase();
 }
 
 function extractClientIp(request: IncomingMessage, trustProxy: boolean): string {
@@ -143,7 +199,15 @@ export async function createServer(
   const host = options.host ?? '0.0.0.0';
   const startedAt = Date.now();
   const trustProxy = resolveTrustProxy(options.trustProxy);
-  const allowedOriginSet = resolveAllowedOrigins(options.allowedOrigins);
+  const { allowedOriginSet, allowAnyOrigin } = resolveAllowedOrigins(
+    options.allowedOrigins,
+  );
+  const isProduction = process.env.NODE_ENV === 'production';
+  const enforceSameOriginInProduction =
+    allowedOriginSet === null &&
+    !allowAnyOrigin &&
+    isProduction &&
+    options.enforceProductionOrigin !== false;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
 
   const fastify = Fastify({
@@ -181,7 +245,14 @@ export async function createServer(
           const normalized = origin.trim().replace(/\/+$/, '');
           cb(null, allowedOriginSet.has(normalized));
         }
-      : true,
+      : enforceSameOriginInProduction
+        ? false
+        : true,
+  });
+
+  await fastify.register(compress, {
+    global: true,
+    threshold: 1024,
   });
 
   const rateLimitConfig: RateLimitConfig | undefined =
@@ -197,6 +268,8 @@ export async function createServer(
     trickCompleteDelayMs: options.trickCompleteDelayMs,
     roomIdleTtlMs: options.roomIdleTtlMs,
     cleanupIntervalMs: options.cleanupIntervalMs,
+    hostDisconnectGraceMs: options.hostDisconnectGraceMs,
+    disconnectedMemberTtlMs: options.disconnectedMemberTtlMs,
     rateLimit: rateLimitConfig,
     botStrategy: options.botStrategy,
     createGameFn: options.createGameFn,
@@ -320,6 +393,15 @@ export async function createServer(
           ? rawOrigin.trim().replace(/\/+$/, '')
           : '';
       if (!origin || !allowedOriginSet.has(origin)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    } else if (
+      enforceSameOriginInProduction &&
+      request.headers.origin !== undefined
+    ) {
+      if (!isSameOriginHost(request.headers.origin, request.headers.host)) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;

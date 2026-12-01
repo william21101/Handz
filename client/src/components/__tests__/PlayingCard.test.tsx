@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PlayingCard } from '../cards/PlayingCard';
+import { StaticPlayingCard } from '../cards/StaticPlayingCard';
 import { SuitIcon } from '../cards/SuitIcon';
+import { Toast } from '../common/Toast';
 import { PlayArena } from '../table/PlayArena';
 
 afterEach(() => {
@@ -140,5 +142,58 @@ describe('PlayingCard', () => {
     expect(
       screen.getByRole('img', { name: 'South played Ace of Spades' }),
     ).toBeTruthy();
+  });
+
+  it('uses CSS theme tokens (no hardcoded hex) for dimmed PlayingCard and StaticPlayingCard', () => {
+    const { rerender } = render(
+      <PlayingCard card={{ suit: 'S', rank: 9 }} dimmed onClick={() => {}} />,
+    );
+    const dimmedInteractive = screen.getByRole('button', {
+      name: 'Nine of Spades (not legal to play)',
+    });
+    expect(dimmedInteractive.className).toContain('bg-[var(--hz-card-dimmed-bg)]');
+    expect(dimmedInteractive.className).toContain('border-[var(--hz-card-dimmed-border)]');
+    expect(dimmedInteractive.className).not.toContain('#ebe7de');
+    expect(dimmedInteractive.className).not.toContain('#b7b3a8');
+
+    rerender(
+      <StaticPlayingCard
+        card={{ suit: 'D', rank: 12 }}
+        size="sm"
+        fourColorDeck
+        dimmed
+        isTrump
+      />,
+    );
+    const staticDimmed = screen.getByRole('img', {
+      name: 'Queen of Diamonds (not legal to play)',
+    });
+    expect(staticDimmed.getAttribute('data-card')).toBe('D-12');
+    expect(staticDimmed.getAttribute('data-suit-color')).toBe('diamond-blue');
+    expect(staticDimmed.className).toContain('bg-[var(--hz-card-dimmed-bg)]');
+    expect(staticDimmed.className).toContain('border-[var(--hz-card-dimmed-border)]');
+    expect(screen.getByTestId('trump-dot')).toBeTruthy();
+
+    rerender(<StaticPlayingCard faceDown size="sm" />);
+    const staticBack = screen.getByRole('img', { name: 'Face-down playing card' });
+    expect(staticBack.getAttribute('data-card-state')).toBe('face-down');
+  });
+
+  it('renders zero-framer-motion Toast with status role, aria-live polite, and dismiss button', () => {
+    const onDismiss = vi.fn();
+    const { container, rerender } = render(
+      <Toast message="Must follow Spades" tone="warning" onDismiss={onDismiss} />,
+    );
+
+    const liveRegion = container.querySelector('[aria-live="polite"]');
+    expect(liveRegion).toBeTruthy();
+    const statusEl = screen.getByRole('status');
+    expect(statusEl.textContent).toContain('Must follow Spades');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    rerender(<Toast message={null} tone="warning" onDismiss={onDismiss} />);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
