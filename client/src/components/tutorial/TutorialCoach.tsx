@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -182,23 +183,38 @@ export function TutorialCoach({
             <h3 className="font-editorial text-base font-bold text-[var(--hz-text)] sm:text-lg">
               {headline}
             </h3>
-            <p className="mt-1 text-[11px] leading-snug text-[var(--hz-text-secondary)] sm:text-xs sm:leading-relaxed">
-              {status === 'course_complete'
-                ? 'You covered following suit, trumping, controlling Dummy, Fact Sheets & HCP, strain bidding, Doubles, and Level 8 Reveal — you’re ready for all 9 Handz levels.'
-                : step.instruction}
-            </p>
+            <div
+              data-help-kind="rule"
+              className="mt-1.5 rounded-lg border-[1.5px] border-[var(--hz-rule-border)] bg-[var(--hz-rule-bg)] px-2.5 py-2 text-[var(--hz-rule-text)]"
+            >
+              <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-[var(--hz-rule-badge-bg)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--hz-rule-badge-text)]">
+                <BookOpen className="h-2.5 w-2.5" aria-hidden="true" />
+                RULE
+              </span>
+              <p className="text-[11px] leading-snug sm:text-xs sm:leading-relaxed">
+                {status === 'course_complete'
+                  ? 'You covered following suit, trumping, controlling Dummy, Fact Sheets & HCP, strain bidding, Doubles, and Level 9 Reveal — you’re ready for all 10 Handz levels.'
+                  : step.instruction}
+              </p>
+            </div>
 
             <AnimatePresence mode="wait">
               {status === 'hint' && (
                 <motion.div
                   key="hint"
+                  data-help-kind="advice"
                   initial={{ opacity: 0, y: 3 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  className="mt-2.5 flex items-start gap-2 rounded-xl bg-[var(--hz-accent-soft)] px-3 py-2 text-xs text-[var(--hz-text)]"
+                  className="mt-2.5 rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] px-2.5 py-2 text-xs text-[var(--hz-advice-text)]"
                 >
-                  <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--hz-accent)]" />
-                  <span>{feedbackText || step.hintOnWrongAction}</span>
+                  <span className="mb-1 inline-flex items-center gap-1 rounded-full border border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--hz-advice-badge-text)]">
+                    <Lightbulb className="h-2.5 w-2.5" aria-hidden="true" />
+                    ADVICE
+                  </span>
+                  <p className="leading-snug sm:leading-relaxed">
+                    {feedbackText || step.hintOnWrongAction}
+                  </p>
                 </motion.div>
               )}
 

@@ -136,9 +136,23 @@ describe('auction', () => {
     });
   });
 
-  describe('Levels 1–3 (level-only auction)', () => {
+  describe('Level 1 (play-only, no auction)', () => {
+    it('returns empty legal bids and starts directly in playing phase', () => {
+      expect(getLegalBids([], 1)).toEqual([]);
+      expect(getLegalBids([], 1, 'S')).toEqual([]);
+
+      const l1 = createGame({ mode: 'bidding', level: 1, dealer: 'S', seed: 101 });
+      expect(l1.mode).toBe('bidding');
+      expect(l1.level).toBe(1);
+      expect(l1.phase).toBe('playing');
+      expect(l1.contract).not.toBeNull();
+      expect(() => applyBid(l1, l1.currentTurn, 'P')).toThrow();
+    });
+  });
+
+  describe('Levels 2–4 (level-only auction)', () => {
     it('allows Pass and 1..7 on empty auction and restricts strictly ascending levels', () => {
-      expect(getLegalBids([], 1)).toEqual(['P', '1', '2', '3', '4', '5', '6', '7']);
+      expect(getLegalBids([], 2)).toEqual(['P', '1', '2', '3', '4', '5', '6', '7']);
       expect(isAuctionComplete([])).toBe(false);
 
       const auction: BidEntry[] = [
@@ -146,10 +160,10 @@ describe('auction', () => {
         { seat: 'W', bid: 'P' },
         { seat: 'N', bid: '4' },
       ];
-      expect(getLegalBids(auction, 2)).toEqual(['P', '5', '6', '7']);
+      expect(getLegalBids(auction, 3)).toEqual(['P', '5', '6', '7']);
       expect(isAuctionComplete(auction)).toBe(false);
 
-      expect(getLegalBids([{ seat: 'S', bid: '7' }], 3)).toEqual(['P']);
+      expect(getLegalBids([{ seat: 'S', bid: '7' }], 4)).toEqual(['P']);
     });
 
     it('detects 4 initial passes as all_pass and requires 3 passes after a bid', () => {
@@ -162,7 +176,7 @@ describe('auction', () => {
 
       const fourPasses: BidEntry[] = [...threePasses, { seat: 'E', bid: 'P' }];
       expect(getAuctionStatus(fourPasses)).toBe('all_pass');
-      expect(getLegalBids(fourPasses, 1)).toEqual([]);
+      expect(getLegalBids(fourPasses, 2)).toEqual([]);
 
       const openedFourth: BidEntry[] = [
         ...threePasses,
@@ -177,7 +191,7 @@ describe('auction', () => {
     });
 
     it('redeals cleanly on 4 initial passes and transitions to choose_strain on contract', () => {
-      const initial = createGame({ mode: 'bidding', level: 1, dealer: 'S', seed: 101 });
+      const initial = createGame({ mode: 'bidding', level: 2, dealer: 'S', seed: 101 });
       let s = applyBid(initial, 'S', 'P');
       s = applyBid(s, 'W', 'P');
       s = applyBid(s, 'N', 'P');
@@ -187,10 +201,10 @@ describe('auction', () => {
       expect(s.dealNumber).toBe(2);
       expect(s.dealer).toBe('W');
       expect(s.currentTurn).toBe('W');
-      expect(s.level).toBe(1);
+      expect(s.level).toBe(2);
       expect(s.hands).not.toEqual(initial.hands);
 
-      let b = createGame({ mode: 'bidding', level: 3, dealer: 'S', seed: 202 });
+      let b = createGame({ mode: 'bidding', level: 4, dealer: 'S', seed: 202 });
       b = applyBid(b, 'S', '2');
       b = applyBid(b, 'W', '3');
       b = applyBid(b, 'N', 'P');
@@ -214,24 +228,24 @@ describe('auction', () => {
     });
   });
 
-  describe('Levels 4–9 (level + strain, X/XX, Reveal, declarer rule)', () => {
-    it('Level 4 enforces ascending strain order (C < D < H < S < NT) and skips choose_strain', () => {
-      let s = createGame({ mode: 'bidding', level: 4, dealer: 'S', seed: 404 });
-      const openLegal = getLegalBids(s.auction, 4, 'S');
+  describe('Levels 5–10 (level + strain, X/XX, Reveal, declarer rule)', () => {
+    it('Level 5 enforces ascending strain order (C < D < H < S < NT) and skips choose_strain', () => {
+      let s = createGame({ mode: 'bidding', level: 5, dealer: 'S', seed: 404 });
+      const openLegal = getLegalBids(s.auction, 5, 'S');
       expect(openLegal).toContain('1C');
       expect(openLegal).toContain('7NT');
       expect(openLegal).not.toContain('X');
       expect(openLegal).not.toContain('R');
 
       s = applyBid(s, 'S', '1S');
-      const wLegal = getLegalBids(s.auction, 4, 'W');
+      const wLegal = getLegalBids(s.auction, 5, 'W');
       expect(wLegal).not.toContain('1H');
       expect(wLegal).not.toContain('1S');
       expect(wLegal).toContain('1NT');
       expect(wLegal).toContain('2C');
 
       s = applyBid(s, 'W', 'P');
-      s = applyBid(s, 'N', '4S'); // North is final bidder (Levels 4–7: final bidder declares)
+      s = applyBid(s, 'N', '4S'); // North is final bidder (Levels 5–8: final bidder declares)
       s = applyBid(s, 'E', 'P');
       s = applyBid(s, 'S', 'P');
       s = applyBid(s, 'W', 'P');
@@ -247,18 +261,18 @@ describe('auction', () => {
       expect(s.currentTurn).toBe('E'); // Left of North
     });
 
-    it('Level 5 supports Double (X), Redouble (XX), and resets doubled state on new bid', () => {
-      let s = createGame({ mode: 'bidding', level: 5, dealer: 'S', seed: 505 });
-      expect(getLegalBids(s.auction, 5, 'S')).not.toContain('X');
+    it('Level 6 supports Double (X), Redouble (XX), and resets doubled state on new bid', () => {
+      let s = createGame({ mode: 'bidding', level: 6, dealer: 'S', seed: 505 });
+      expect(getLegalBids(s.auction, 6, 'S')).not.toContain('X');
 
       s = applyBid(s, 'S', '2S');
       // Opponent W can Double
-      expect(getLegalBids(s.auction, 5, 'W')).toContain('X');
+      expect(getLegalBids(s.auction, 6, 'W')).toContain('X');
       s = applyBid(s, 'W', 'X');
       expect(s.highestBid?.doubled).toBe('X');
 
       // Partner of South (N) can Redouble; cannot Double again
-      const nLegal = getLegalBids(s.auction, 5, 'N');
+      const nLegal = getLegalBids(s.auction, 6, 'N');
       expect(nLegal).toContain('XX');
       expect(nLegal).not.toContain('X');
       s = applyBid(s, 'N', 'XX');
@@ -282,11 +296,11 @@ describe('auction', () => {
       });
     });
 
-    it('Level 8 supports one-time Reveal (R), resets pass count, and uses first-strain-bidder declarer rule', () => {
-      let s = createGame({ mode: 'bidding', level: 8, dealer: 'S', seed: 808, dealNumber: 2 });
+    it('Level 9 supports one-time Reveal (R), resets pass count, and uses first-strain-bidder declarer rule', () => {
+      let s = createGame({ mode: 'bidding', level: 9, dealer: 'S', seed: 808, dealNumber: 2 });
       // Deal 2 -> NS vulnerable
       expect(s.vulnerability).toBe('NS');
-      expect(getLegalBids(s.auction, 8, 'S', s.revealedSeats)).toContain('R');
+      expect(getLegalBids(s.auction, 9, 'S', s.revealedSeats)).toContain('R');
 
       s = applyBid(s, 'S', '1H');
       s = applyBid(s, 'W', 'P');
@@ -301,7 +315,7 @@ describe('auction', () => {
       s = applyBid(s, 'S', '2H');
       s = applyBid(s, 'W', 'P');
       // North cannot Reveal a second time
-      expect(getLegalBids(s.auction, 8, 'N', s.revealedSeats)).not.toContain('R');
+      expect(getLegalBids(s.auction, 9, 'N', s.revealedSeats)).not.toContain('R');
       s = applyBid(s, 'N', '4H'); // North makes final bid in Hearts, but South bid Hearts FIRST!
       s = applyBid(s, 'E', 'P');
       s = applyBid(s, 'S', 'P');
@@ -318,8 +332,8 @@ describe('auction', () => {
       expect(s.currentTurn).toBe('W');
     });
 
-    it('Level 8 redeals cleanly if someone Reveals and 3 players pass with no contract bid', () => {
-      let s = createGame({ mode: 'bidding', level: 8, dealer: 'S', seed: 809 });
+    it('Level 9 redeals cleanly if someone Reveals and 3 players pass with no contract bid', () => {
+      let s = createGame({ mode: 'bidding', level: 9, dealer: 'S', seed: 809 });
       s = applyBid(s, 'S', 'R');
       s = applyBid(s, 'W', 'P');
       s = applyBid(s, 'N', 'P');
@@ -332,7 +346,7 @@ describe('auction', () => {
     });
 
     it('rejects out-of-turn bids, illegal lower bids, and bidding in wrong phase', () => {
-      const initial = createGame({ mode: 'bidding', level: 1, dealer: 'S', seed: 303 });
+      const initial = createGame({ mode: 'bidding', level: 2, dealer: 'S', seed: 303 });
       expect(() => applyBid(initial, 'W', '1')).toThrow();
 
       const after3 = applyBid(initial, 'S', '3');
@@ -341,6 +355,9 @@ describe('auction', () => {
 
       const quick = createGame({ mode: 'quick', seed: 303 });
       expect(() => applyBid(quick, 'W', 'P')).toThrow();
+
+      const level1 = createGame({ mode: 'bidding', level: 1, seed: 303 });
+      expect(() => applyBid(level1, 'W', 'P')).toThrow();
     });
   });
 });

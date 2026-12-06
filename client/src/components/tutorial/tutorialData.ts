@@ -386,15 +386,15 @@ const LESSON_4: TutorialLesson = {
   id: 'bidding-mini-hand',
   number: 4,
   title: 'Handz Bidding & Mini-Hand',
-  shortTitle: 'Level 1 Bidding',
+  shortTitle: 'Level 2 Bidding',
   goalSummary:
-    'Read Level 1 suit-count Fact Sheets, bid a simple level, pick your Supersuit, and win the mini-hand.',
+    'Read Level 2 suit-count Fact Sheets, bid a simple level, pick your Supersuit, and win the mini-hand.',
   steps: [
     {
       id: 'l4-bid',
-      headline: 'Place a Level 1 Handz bid',
+      headline: 'Place a Level 2 Handz bid',
       instruction:
-        'Notice the Fact Sheets beside each seat showing everyone’s suit counts! In Level 1 you only bid a number (1–7). You hold A♠ K♠ A♥ K♦ and Partner shows 2 Spades — tap Level 1 to win the auction.',
+        'Notice the Fact Sheets beside each seat showing everyone’s suit counts! In Level 2 you only bid a number (1–7). You hold A♠ K♠ A♥ K♦ and Partner shows 2 Spades — tap Level 1 to win the auction.',
       hintOnWrongAction:
         'You have a strong hand! Tap Level 1 (or higher) instead of Pass to declare this hand.',
       successMessage:
@@ -406,7 +406,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'bidding',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -440,7 +440,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'choose_strain',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -477,7 +477,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'playing',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: { level: 1, strain: 'S', declarer: 'S' },
         factSheets: LESSON_4_FACT_SHEETS,
@@ -508,7 +508,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'playing',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: { level: 1, strain: 'S', declarer: 'S' },
         factSheets: LESSON_4_FACT_SHEETS,
@@ -537,7 +537,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'playing',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: { level: 1, strain: 'S', declarer: 'S' },
         factSheets: LESSON_4_FACT_SHEETS,
@@ -558,7 +558,7 @@ const LESSON_4: TutorialLesson = {
         'Play your final card, the King of Diamonds (K♦), to complete your mini-hand!',
       hintOnWrongAction: 'Play K♦ to wrap up the 4-trick mini-hand.',
       successMessage:
-        'You swept the mini-hand! Next, let’s explore Levels 2–8.',
+        'You swept the mini-hand! Next, let’s explore Levels 3–10.',
       expected: {
         kind: 'play_card',
         acceptedCards: [card('D', 13)],
@@ -567,7 +567,7 @@ const LESSON_4: TutorialLesson = {
       view: makeTutorialView({
         phase: 'playing',
         mode: 'bidding',
-        level: 1,
+        level: 2,
         currentTurn: 'S',
         contract: { level: 1, strain: 'S', declarer: 'S' },
         factSheets: LESSON_4_FACT_SHEETS,
@@ -584,7 +584,7 @@ const LESSON_4: TutorialLesson = {
   ],
 };
 
-// Lesson 5: Reading Fact Sheets & HCP (Level 2)
+// Lesson 5: Reading Fact Sheets & HCP (Level 3)
 const LESSON_5_HAND: Card[] = [
   card('S', 14), card('S', 13), card('S', 10), card('S', 7), card('S', 4),
   card('H', 14), card('H', 8), card('H', 3),
@@ -610,7 +610,7 @@ const LESSON_5: TutorialLesson = {
       id: 'l5-bid-game',
       headline: 'Spot 26 combined HCP and bid Game',
       instruction:
-        'In Level 2, Fact Sheets add High Card Points (A=4, K=3, Q=2, J=1). You hold 14 HCP and Partner shows 12 HCP (26 total!) plus a 9-card Spade fit. Tap Level 4 to bid Game for the +250 bonus.',
+        'In Level 3, Fact Sheets add High Card Points (A=4, K=3, Q=2, J=1). You hold 14 HCP and Partner shows 12 HCP (26 total!) plus a 9-card Spade fit. Tap Level 4 to bid Game for the +250 bonus.',
       hintOnWrongAction:
         'With 25+ combined HCP and a 9-card fit, stopping at 2 or 3 misses the +250 Game bonus. Tap Level 4!',
       successMessage:
@@ -622,7 +622,7 @@ const LESSON_5: TutorialLesson = {
       view: makeTutorialView({
         phase: 'bidding',
         mode: 'bidding',
-        level: 2,
+        level: 3,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -630,7 +630,7 @@ const LESSON_5: TutorialLesson = {
         dummyRevealed: false,
         highestBid: { seat: 'N', level: 2, doubled: 'none' },
         auction: LESSON_5_AUCTION,
-        legalBids: getLegalBids(LESSON_5_AUCTION, 2, 'S', []),
+        legalBids: getLegalBids(LESSON_5_AUCTION, 3, 'S', []),
         factSheets: {
           N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 12),
           E: makeFactSheet({ S: 2, H: 3, D: 3, C: 5 }, 7),
@@ -645,7 +645,7 @@ const LESSON_5: TutorialLesson = {
   ],
 };
 
-// Lesson 6: Level + Strain & Doubles (Levels 4–5)
+// Lesson 6: Level + Strain & Doubles (Levels 5–6)
 const LESSON_6_STEP1_HAND: Card[] = [
   card('S', 14), card('S', 13), card('S', 11), card('S', 8), card('S', 3),
   card('H', 6), card('H', 2),
@@ -684,7 +684,7 @@ const LESSON_6: TutorialLesson = {
       id: 'l6-bid-2s',
       headline: 'Outrank 2♥ with 2♠ at the same level',
       instruction:
-        'From Level 4 onward you bid level + strain together (♣ < ♦ < ♥ < ♠ < NT). East bid 2♥, but you and Partner have 9 Spades and 23 HCP. Because ♠ outranks ♥, bid 2♠ right at the 2-level!',
+        'From Level 5 onward you bid level + strain together (♣ < ♦ < ♥ < ♠ < NT). East bid 2♥, but you and Partner have 9 Spades and 23 HCP. Because ♠ outranks ♥, bid 2♠ right at the 2-level!',
       hintOnWrongAction:
         'Spades outrank Hearts, so you don’t need to climb to the 3-level. Tap 2♠!',
       successMessage:
@@ -696,7 +696,7 @@ const LESSON_6: TutorialLesson = {
       view: makeTutorialView({
         phase: 'bidding',
         mode: 'bidding',
-        level: 4,
+        level: 5,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -704,7 +704,7 @@ const LESSON_6: TutorialLesson = {
         dummyRevealed: false,
         highestBid: { seat: 'E', level: 2, strain: 'H', doubled: 'none' },
         auction: LESSON_6_STEP1_AUCTION,
-        legalBids: getLegalBids(LESSON_6_STEP1_AUCTION, 4, 'S', []),
+        legalBids: getLegalBids(LESSON_6_STEP1_AUCTION, 5, 'S', []),
         factSheets: {
           N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 10),
           E: makeFactSheet({ S: 2, H: 5, D: 3, C: 3 }, 11),
@@ -720,7 +720,7 @@ const LESSON_6: TutorialLesson = {
       id: 'l6-double',
       headline: 'Double (X) an opponent overbid',
       instruction:
-        'In Level 5, you can Double (X) an opponent’s bid to raise the stakes. East jumped to 4♥ with only 16 combined HCP while you hold A♥ K♥ Q♥ 10♥! Tap Double (X) to collect extra penalty points.',
+        'In Level 6, you can Double (X) an opponent’s bid to raise the stakes. East jumped to 4♥ with only 16 combined HCP while you hold A♥ K♥ Q♥ 10♥! Tap Double (X) to collect extra penalty points.',
       hintOnWrongAction:
         'East–West are far too high in Hearts and you hold their top trumps. Tap Double (X)!',
       successMessage:
@@ -732,7 +732,7 @@ const LESSON_6: TutorialLesson = {
       view: makeTutorialView({
         phase: 'bidding',
         mode: 'bidding',
-        level: 5,
+        level: 6,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -740,7 +740,7 @@ const LESSON_6: TutorialLesson = {
         dummyRevealed: false,
         highestBid: { seat: 'E', level: 4, strain: 'H', doubled: 'none' },
         auction: LESSON_6_STEP2_AUCTION,
-        legalBids: getLegalBids(LESSON_6_STEP2_AUCTION, 5, 'S', []),
+        legalBids: getLegalBids(LESSON_6_STEP2_AUCTION, 6, 'S', []),
         factSheets: {
           N: makeFactSheet({ S: 4, H: 2, D: 4, C: 3 }, 9),
           E: makeFactSheet({ S: 3, H: 5, D: 2, C: 3 }, 11),
@@ -755,7 +755,7 @@ const LESSON_6: TutorialLesson = {
   ],
 };
 
-// Lesson 7: Pass, Bid, or Reveal (Level 8)
+// Lesson 7: Pass, Bid, or Reveal (Level 9)
 const LESSON_7_HAND: Card[] = [
   card('S', 12), card('S', 8), card('S', 3),
   card('H', 13), card('H', 7), card('H', 4),
@@ -773,15 +773,15 @@ const LESSON_7: TutorialLesson = {
   id: 'memory-and-reveal',
   number: 7,
   title: 'Pass, Bid, or Reveal',
-  shortTitle: 'Level 8 Reveal',
+  shortTitle: 'Level 9 Reveal',
   goalSummary:
-    'In Level 8, Fact Sheets start hidden — choose Reveal (R) on a modest hand so Partner sees your exact HCP and fit.',
+    'In Level 9, Fact Sheets start hidden — choose Reveal (R) on a modest hand so Partner sees your exact HCP and fit.',
   steps: [
     {
       id: 'l7-reveal',
       headline: 'Reveal your Fact Sheet for Partner',
       instruction:
-        'In Level 8, Fact Sheets start hidden. Partner opened 1♥ and you hold a modest 7 HCP with 3-card Heart support (K♥ 7♥ 4♥). Tap Reveal (R) to show your HCP and suit counts without raising the level so Partner can place the final contract.',
+        'In Level 9, Fact Sheets start hidden. Partner opened 1♥ and you hold a modest 7 HCP with 3-card Heart support (K♥ 7♥ 4♥). Tap Reveal (R) to show your HCP and suit counts without raising the level so Partner can place the final contract.',
       hintOnWrongAction:
         'Instead of guessing a bid or passing silently, tap Reveal (R) to share your 7 HCP and 3 Hearts with Partner!',
       successMessage:
@@ -793,7 +793,7 @@ const LESSON_7: TutorialLesson = {
       view: makeTutorialView({
         phase: 'bidding',
         mode: 'bidding',
-        level: 8,
+        level: 9,
         currentTurn: 'S',
         contract: null,
         dummySeat: null,
@@ -801,7 +801,7 @@ const LESSON_7: TutorialLesson = {
         dummyRevealed: false,
         highestBid: { seat: 'N', level: 1, strain: 'H', doubled: 'none' },
         auction: LESSON_7_AUCTION,
-        legalBids: getLegalBids(LESSON_7_AUCTION, 8, 'S', []),
+        legalBids: getLegalBids(LESSON_7_AUCTION, 9, 'S', []),
         factSheets: {
           N: HIDDEN_FACT_SHEET,
           E: HIDDEN_FACT_SHEET,
@@ -890,7 +890,7 @@ export function appendTutorialPlayToView(
 }
 
 /**
- * Helper for previewing an accepted bid (including Level 8 Reveal) right after
+ * Helper for previewing an accepted bid (including Level 9 Reveal) right after
  * the player makes the expected call in a tutorial step.
  */
 export function appendTutorialBidToView(

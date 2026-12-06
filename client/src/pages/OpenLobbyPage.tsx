@@ -283,7 +283,9 @@ export function OpenLobbyPage() {
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-[var(--hz-text-secondary)]">
                       <span>
                         {room.mode === 'bidding'
-                          ? `Bidding · Lvl ${room.level}`
+                          ? LEVEL_CONFIGS[room.level].auctionKind === 'none'
+                            ? `Lvl ${room.level} · ${LEVEL_CONFIGS[room.level].title}`
+                            : `Bidding · Lvl ${room.level}`
                           : 'Quick Play'}
                       </span>
                       <span>·</span>

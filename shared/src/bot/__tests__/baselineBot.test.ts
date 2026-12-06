@@ -45,7 +45,7 @@ function makeView(overrides: Partial<SanitizedGameView>): SanitizedGameView {
     ewTricks: 0,
     score: null,
     mode: 'quick',
-    level: 3,
+    level: 4,
     vulnerability: 'none',
     phase: 'playing',
     dealer: 'S',
@@ -56,7 +56,7 @@ function makeView(overrides: Partial<SanitizedGameView>): SanitizedGameView {
 }
 
 describe('baselineBot — upgraded bidding & card play', () => {
-  it('Level 9: makes Takeout Doubles and responds in best unbid major, plus plays 1NT Stayman', () => {
+  it('Level 10: makes Takeout Doubles and responds in best unbid major, plus plays 1NT Stayman', () => {
     // 1. Takeout Double of opponent's 1C with 14 HCP and 4-4-4-1 (singleton Club)
     const takeoutHand: Card[] = [
       { suit: 'S', rank: 14 }, { suit: 'S', rank: 11 }, { suit: 'S', rank: 8 }, { suit: 'S', rank: 4 },
@@ -68,14 +68,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
     const takeoutCall = baselineBot.chooseBid(
       makeView({
         mode: 'bidding',
-        level: 9,
+        level: 10,
         phase: 'bidding',
         viewerSeat: 'W',
         currentTurn: 'W',
         yourHand: takeoutHand,
         auction: takeoutAuction,
         highestBid: { seat: 'S', level: 1, strain: 'C', doubled: 'none' },
-        legalBids: getLegalBids(takeoutAuction, 9, 'W'),
+        legalBids: getLegalBids(takeoutAuction, 10, 'W'),
       }),
     );
     expect(takeoutCall).toBe('X');
@@ -95,14 +95,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
     const respCall = baselineBot.chooseBid(
       makeView({
         mode: 'bidding',
-        level: 9,
+        level: 10,
         phase: 'bidding',
         viewerSeat: 'E',
         currentTurn: 'E',
         yourHand: respHand,
         auction: respAuction,
         highestBid: { seat: 'S', level: 1, strain: 'C', doubled: 'X', doubledBy: 'W' },
-        legalBids: getLegalBids(respAuction, 9, 'E'),
+        legalBids: getLegalBids(respAuction, 10, 'E'),
       }),
     );
     expect(respCall).toBe('1S');
@@ -121,20 +121,20 @@ describe('baselineBot — upgraded bidding & card play', () => {
     const staymanCall = baselineBot.chooseBid(
       makeView({
         mode: 'bidding',
-        level: 9,
+        level: 10,
         phase: 'bidding',
         viewerSeat: 'S',
         currentTurn: 'S',
         yourHand: staymanHand,
         auction: ntAuction,
         highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-        legalBids: getLegalBids(ntAuction, 9, 'S'),
+        legalBids: getLegalBids(ntAuction, 10, 'S'),
       }),
     );
     expect(staymanCall).toBe('2C');
   });
 
-  it('prefers 3NT over an 8-card minor fit on balanced 25+ HCP hands in Levels 3–8', () => {
+  it('prefers 3NT over an 8-card minor fit on balanced 25+ HCP hands in Levels 4–9', () => {
     const balancedHand: Card[] = [
       { suit: 'S', rank: 14 }, { suit: 'S', rank: 8 }, { suit: 'S', rank: 3 },
       { suit: 'H', rank: 13 }, { suit: 'H', rank: 7 }, { suit: 'H', rank: 2 },
@@ -148,26 +148,26 @@ describe('baselineBot — upgraded bidding & card play', () => {
       W: { suits: { S: 3, H: 4, D: 2, C: 4 }, hcp: 7, visible: true, revealedByAction: false },
     };
 
-    // Level 4: bids 3NT directly instead of stopping in 3D partscore
-    const l4Call = baselineBot.chooseBid(
+    // Level 5: bids 3NT directly instead of stopping in 3D partscore
+    const l5Call = baselineBot.chooseBid(
       makeView({
         mode: 'bidding',
-        level: 4,
+        level: 5,
         phase: 'bidding',
         viewerSeat: 'S',
         currentTurn: 'S',
         yourHand: balancedHand,
         factSheets: openSheets,
-        legalBids: getLegalBids([], 4, 'S'),
+        legalBids: getLegalBids([], 5, 'S'),
       }),
     );
-    expect(l4Call).toBe('3NT');
+    expect(l5Call).toBe('3NT');
 
-    // Level 3 chooseStrain also picks NT (not D)
-    const l3Strain = baselineBot.chooseStrain(
+    // Level 4 chooseStrain also picks NT (not D)
+    const l4Strain = baselineBot.chooseStrain(
       makeView({
         mode: 'bidding',
-        level: 3,
+        level: 4,
         phase: 'choose_strain',
         viewerSeat: 'S',
         currentTurn: 'S',
@@ -175,10 +175,10 @@ describe('baselineBot — upgraded bidding & card play', () => {
         factSheets: openSheets,
       }),
     );
-    expect(l3Strain).toBe('NT');
+    expect(l4Strain).toBe('NT');
   });
 
-  it('Level 9: responds 1S over 1H with 13+ HCP, rebids over 1H->1S & 2C->2D, accepts Stayman invites, and avoids bad overcalls/takeout overbids', () => {
+  it('Level 10: responds 1S over 1H with 13+ HCP, rebids over 1H->1S & 2C->2D, accepts Stayman invites, and avoids bad overcalls/takeout overbids', () => {
     // 1. 13 HCP with 4 Spades over partner's 1H MUST bid 1S (not jump to 3NT!)
     const strongSpadesResp: Card[] = [
       { suit: 'S', rank: 14 }, { suit: 'S', rank: 12 }, { suit: 'S', rank: 8 }, { suit: 'S', rank: 4 },
@@ -194,14 +194,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: strongSpadesResp,
           auction: oneHAuction,
           highestBid: { seat: 'N', level: 1, strain: 'H', doubled: 'none' },
-          legalBids: getLegalBids(oneHAuction, 9, 'S'),
+          legalBids: getLegalBids(oneHAuction, 10, 'S'),
         }),
       ),
     ).toBe('1S');
@@ -223,14 +223,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: oneH4SOpener,
           auction: oneHOneSAuction,
           highestBid: { seat: 'S', level: 1, strain: 'S', doubled: 'none' },
-          legalBids: getLegalBids(oneHOneSAuction, 9, 'N'),
+          legalBids: getLegalBids(oneHOneSAuction, 10, 'N'),
         }),
       ),
     ).toBe('2S');
@@ -252,14 +252,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: strong2COpener,
           auction: twoCAuction,
           highestBid: { seat: 'S', level: 2, strain: 'D', doubled: 'none' },
-          legalBids: getLegalBids(twoCAuction, 9, 'N'),
+          legalBids: getLegalBids(twoCAuction, 10, 'N'),
         }),
       ),
     ).toBe('3NT');
@@ -285,14 +285,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: max1NTOpener,
           auction: staymanInviteAuction,
           highestBid: { seat: 'S', level: 3, strain: 'H', doubled: 'none' },
-          legalBids: getLegalBids(staymanInviteAuction, 9, 'N'),
+          legalBids: getLegalBids(staymanInviteAuction, 10, 'N'),
         }),
       ),
     ).toBe('4H');
@@ -315,14 +315,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'W',
           currentTurn: 'W',
           yourHand: minDoubler,
           auction: doublerRebidAuction,
           highestBid: { seat: 'E', level: 1, strain: 'S', doubled: 'none' },
-          legalBids: getLegalBids(doublerRebidAuction, 9, 'W'),
+          legalBids: getLegalBids(doublerRebidAuction, 10, 'W'),
         }),
       ),
     ).toBe('P');
@@ -339,20 +339,20 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'W',
           currentTurn: 'W',
           yourHand: noClubStopper16,
           auction: opp1C,
           highestBid: { seat: 'S', level: 1, strain: 'C', doubled: 'none' },
-          legalBids: getLegalBids(opp1C, 9, 'W'),
+          legalBids: getLegalBids(opp1C, 10, 'W'),
         }),
       ),
     ).toBe('P');
   });
 
-  it('Level 9: responds 2M (sign-off) and 3M (invitational) over 1NT with 5+ major, and 1NT opener passes 2M / accepts 3M appropriately', () => {
+  it('Level 10: responds 2M (sign-off) and 3M (invitational) over 1NT with 5+ major, and 1NT opener passes 2M / accepts 3M appropriately', () => {
     const ntAuction = [
       { seat: 'N' as const, bid: '1NT' as const },
       { seat: 'E' as const, bid: 'P' as const },
@@ -369,14 +369,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: weak5Spades,
           auction: ntAuction,
           highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-          legalBids: getLegalBids(ntAuction, 9, 'S'),
+          legalBids: getLegalBids(ntAuction, 10, 'S'),
         }),
       ),
     ).toBe('2S');
@@ -392,14 +392,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: weak6H5S,
           auction: ntAuction,
           highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-          legalBids: getLegalBids(ntAuction, 9, 'S'),
+          legalBids: getLegalBids(ntAuction, 10, 'S'),
         }),
       ),
     ).toBe('2H');
@@ -415,14 +415,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: weak5S5H,
           auction: ntAuction,
           highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-          legalBids: getLegalBids(ntAuction, 9, 'S'),
+          legalBids: getLegalBids(ntAuction, 10, 'S'),
         }),
       ),
     ).toBe('2S');
@@ -444,14 +444,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: opener17With4S,
           auction: signOff2SAuction,
           highestBid: { seat: 'S', level: 2, strain: 'S', doubled: 'none' },
-          legalBids: getLegalBids(signOff2SAuction, 9, 'N'),
+          legalBids: getLegalBids(signOff2SAuction, 10, 'N'),
         }),
       ),
     ).toBe('P');
@@ -467,14 +467,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: inv8H,
           auction: ntAuction,
           highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-          legalBids: getLegalBids(ntAuction, 9, 'S'),
+          legalBids: getLegalBids(ntAuction, 10, 'S'),
         }),
       ),
     ).toBe('3H');
@@ -490,14 +490,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'S',
           currentTurn: 'S',
           yourHand: inv9S5H,
           auction: ntAuction,
           highestBid: { seat: 'N', level: 1, strain: 'NT', doubled: 'none' },
-          legalBids: getLegalBids(ntAuction, 9, 'S'),
+          legalBids: getLegalBids(ntAuction, 10, 'S'),
         }),
       ),
     ).toBe('3S');
@@ -519,14 +519,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: opener15With3S,
           auction: invite3SAuction,
           highestBid: { seat: 'S', level: 3, strain: 'S', doubled: 'none' },
-          legalBids: getLegalBids(invite3SAuction, 9, 'N'),
+          legalBids: getLegalBids(invite3SAuction, 10, 'N'),
         }),
       ),
     ).toBe('4S');
@@ -548,14 +548,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: opener16With2H,
           auction: invite3HAuction,
           highestBid: { seat: 'S', level: 3, strain: 'H', doubled: 'none' },
-          legalBids: getLegalBids(invite3HAuction, 9, 'N'),
+          legalBids: getLegalBids(invite3HAuction, 10, 'N'),
         }),
       ),
     ).toBe('4H');
@@ -571,14 +571,14 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseBid(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           phase: 'bidding',
           viewerSeat: 'N',
           currentTurn: 'N',
           yourHand: opener15With2S,
           auction: invite3SAuction,
           highestBid: { seat: 'S', level: 3, strain: 'S', doubled: 'none' },
-          legalBids: getLegalBids(invite3SAuction, 9, 'N'),
+          legalBids: getLegalBids(invite3SAuction, 10, 'N'),
         }),
       ),
     ).toBe('P');
@@ -791,7 +791,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
     expect(noCrash).toEqual({ suit: 'D', rank: 5 });
   });
 
-  it("leads partner's natural bid suit on opening lead and skips artificial Level 9 bids (Stayman 2C, strong 2C, waiting 2D)", () => {
+  it("leads partner's natural bid suit on opening lead and skips artificial Level 10 bids (Stayman 2C, strong 2C, waiting 2D)", () => {
     const partnerBidDiamondsAuction = [
       { seat: 'N' as const, bid: '1C' as const },
       { seat: 'E' as const, bid: '1D' as const },
@@ -814,7 +814,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -840,7 +840,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -872,7 +872,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -895,7 +895,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -921,7 +921,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -958,7 +958,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -987,7 +987,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -1023,7 +1023,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       baselineBot.chooseCard(
         makeView({
           mode: 'bidding',
-          level: 9,
+          level: 10,
           viewerSeat: 'W',
           currentTurn: 'W',
           dummyRevealed: false,
@@ -1193,7 +1193,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
     expect(baselineBot.chooseCard(midTrickView)).toEqual({ suit: 'H', rank: 11 });
   });
 
-  it('simulates full 4-bot deals across ALL 9 Handz levels with 0 illegal moves, strict sanitization, and fast execution', () => {
+  it('simulates full 4-bot deals across ALL 10 Handz levels with 0 illegal moves, strict sanitization, and fast execution', () => {
     let totalCompletedDeals = 0;
     let illegalMoves = 0;
     let antiCheatViolations = 0;
@@ -1238,8 +1238,15 @@ describe('baselineBot — upgraded bidding & card play', () => {
           const view = sanitizeViewForSeat(state, controller);
 
           if (view.allHands !== null || !view.canAct) antiCheatViolations++;
-          if (level === 7 && playsThisHand >= 4) {
-            if (!view.factSheetsFlipped || view.factSheets?.E.visible) {
+          if (level === 1 && !view.factSheets?.E.remainingSuits) {
+            antiCheatViolations++;
+          }
+          if (level === 8 && playsThisHand >= 4) {
+            if (
+              !view.factSheetsFlipped ||
+              view.factSheets?.E.visible ||
+              view.factSheets?.E.remainingSuits !== null
+            ) {
               antiCheatViolations++;
             }
           }
@@ -1274,7 +1281,7 @@ describe('baselineBot — upgraded bidding & card play', () => {
       }
     }
 
-    expect(totalCompletedDeals).toBe(90);
+    expect(totalCompletedDeals).toBe(100);
     expect(illegalMoves).toBe(0);
     expect(antiCheatViolations).toBe(0);
   }, 20000);

@@ -372,11 +372,12 @@ describe('Handz Multiplayer Server', () => {
     const southClient = await connectClient(info.wsUrl);
     const eastClient = await connectClient(info.wsUrl);
 
-    // South creates room in bidding mode (auto-seated at S)
+    // South creates room in bidding mode (Level 2: level-only auction; auto-seated at S)
     southClient.send({
       type: 'CREATE_ROOM',
       nickname: 'SouthHuman',
       mode: 'bidding',
+      level: 2,
       visibility: 'public',
     });
     const southSession = await southClient.waitForType('SESSION_READY');
@@ -700,6 +701,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'Host',
       mode: 'bidding',
+      level: 2,
       visibility: 'private',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -770,6 +772,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'Host',
       mode: 'bidding',
+      level: 2,
       visibility: 'public',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -1369,6 +1372,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'HostSouth',
       mode: 'bidding',
+      level: 2,
       visibility: 'public',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -1483,9 +1487,9 @@ describe('Handz Multiplayer Server', () => {
   });
 
   // ==========================================================================
-  // 14. System Chat Events (Redeal, Handoff, Level 7 Memory Flip, Permissions)
+  // 14. System Chat Events (Redeal, Handoff, Level 8 Memory Flip, Permissions)
   // ==========================================================================
-  it('emits system chat for join/leave/kick, passed-out redeal, bot declarer handoff, and Level 7 Memory Flip, and enforces NEXT_HAND/REPLAY_HAND permissions', async () => {
+  it('emits system chat for join/leave/kick, passed-out redeal, bot declarer handoff, and Level 8 Memory Flip, and enforces NEXT_HAND/REPLAY_HAND permissions', async () => {
     // Custom bot: passes everything on Deal #1 (forcing redeal to Deal #2),
     // then North bids 1S on Deal #2 (forcing partner-bot declarer handoff to Human South!).
     const scriptedBot: BotStrategy = {
@@ -1515,7 +1519,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'Alice',
       mode: 'bidding',
-      level: 7,
+      level: 8,
       visibility: 'public',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -2000,6 +2004,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'HostSouth',
       mode: 'bidding',
+      level: 2,
       visibility: 'public',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -2116,7 +2121,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'DealerHost',
       mode: 'bidding',
-      level: 1,
+      level: 2,
       visibility: 'private',
     });
     await host.waitForType('SESSION_READY');
@@ -2136,7 +2141,7 @@ describe('Handz Multiplayer Server', () => {
     await host.waitForType('ROOM_STATE', (m) => m.room.status === 'waiting');
 
     // Change settings to Quick Play and restart -> still Deal #1 with dealer S
-    host.send({ type: 'UPDATE_ROOM_SETTINGS', mode: 'quick', level: 3 });
+    host.send({ type: 'UPDATE_ROOM_SETTINGS', mode: 'quick', level: 4 });
     await host.waitForType('ROOM_STATE', (m) => m.room.mode === 'quick');
 
     host.send({ type: 'START_GAME' });
@@ -2377,6 +2382,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'ResilientHost',
       mode: 'bidding',
+      level: 2,
       visibility: 'private',
     });
     const session = await host.waitForType('SESSION_READY');
@@ -2593,6 +2599,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'SeedHost',
       mode: 'bidding',
+      level: 2,
       visibility: 'private',
     });
     const hostSession = await host.waitForType('SESSION_READY');
@@ -2957,6 +2964,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'EvictHost',
       mode: 'bidding',
+      level: 2,
       visibility: 'public',
     });
     const waitRoomSess = await hostWait.waitForType('SESSION_READY');
@@ -3117,7 +3125,7 @@ describe('Handz Multiplayer Server', () => {
     expect(dummyTurn.view.activeControlSeat).toBe('N');
     expect(dummyTurn.view.canAct).toBe(true);
 
-    // REPLAY_HAND also transfers declarer to human North
+    // REPLAY_HAND preserves transferred human North declarer cleanly
     host.send({ type: 'REPLAY_HAND' });
     const replayView = await host.waitForType(
       'GAME_VIEW',
@@ -3129,13 +3137,17 @@ describe('Handz Multiplayer Server', () => {
     );
     expect(replayView.view.contract?.declarer).toBe('N');
     expect(replayView.view.dummySeat).toBe('S');
-    await host.waitForType(
-      'CHAT_MESSAGE',
+    expect(replayView.view.currentTurn).toBe('E');
+    const replayDummyTurn = await host.waitForType(
+      'GAME_VIEW',
       (m) =>
-        m.message.kind === 'system' &&
-        m.message.text ===
-          'NorthHuman (North) took over as declarer from partner Bot (South).',
+        m.view.dealNumber === 1 &&
+        m.view.currentTurn === 'S' &&
+        m.view.currentTrick.length === 1,
     );
+    expect(replayDummyTurn.view.currentTrick[0]?.seat).toBe('E');
+    expect(replayDummyTurn.view.activeControlSeat).toBe('N');
+    expect(replayDummyTurn.view.canAct).toBe(true);
 
     // NEXT_HAND also transfers declarer to human North
     host.send({ type: 'NEXT_HAND' });
@@ -3177,6 +3189,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'SpecHost',
       mode: 'bidding',
+      level: 2,
       visibility: 'private',
     });
     await specHost.waitForType('SESSION_READY');
@@ -3218,6 +3231,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'PassSpecHost',
       mode: 'bidding',
+      level: 2,
       visibility: 'private',
     });
     await passSpecHost.waitForType('SESSION_READY');
@@ -3496,7 +3510,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'SouthDefender',
       mode: 'bidding',
-      level: 4,
+      level: 5,
       visibility: 'private',
     });
     await host.waitForType('SESSION_READY');
@@ -3620,7 +3634,7 @@ describe('Handz Multiplayer Server', () => {
       type: 'CREATE_ROOM',
       nickname: 'RedealHost',
       mode: 'bidding',
-      level: 1,
+      level: 2,
       visibility: 'private',
     });
     await host.waitForType('SESSION_READY');
@@ -4206,5 +4220,156 @@ describe('Handz Multiplayer Server', () => {
     );
     expect(afterLeadView.view.contract?.declarer).toBe('S');
     expect(afterLeadView.view.dummySeat).toBe('N');
+  });
+
+  // ==========================================================================
+  // 35. Multiplayer Level 1 (Play-Only, Live-Decrementing Suit Counts & Transfer)
+  // ==========================================================================
+  it('runs multiplayer Level 1 directly in playing phase with live-decrementing remainingSuits, bot declarer transfer, and clean sanitization', async () => {
+    const { info } = await bootServer({
+      botMoveDelayMs: 5,
+      trickCompleteDelayMs: 5,
+    });
+
+    // Quick Play defaults to Level 4
+    const quickHost = await connectClient(info.wsUrl);
+    quickHost.send({
+      type: 'CREATE_ROOM',
+      nickname: 'QuickHost',
+      mode: 'quick',
+      visibility: 'private',
+    });
+    await quickHost.waitForType('SESSION_READY');
+    const quickRoom = await quickHost.waitForType('ROOM_STATE');
+    expect(quickRoom.room.level).toBe(4);
+
+    // Bidding mode defaults to Level 1 (Trick Play & Live Counts)
+    const host = await connectClient(info.wsUrl);
+    const spectator = await connectClient(info.wsUrl);
+    host.send({
+      type: 'CREATE_ROOM',
+      nickname: 'Level1North',
+      mode: 'bidding',
+      visibility: 'private',
+    });
+    const hostSess = await host.waitForType('SESSION_READY');
+    const createdRoom = await host.waitForType('ROOM_STATE');
+    expect(createdRoom.room.mode).toBe('bidding');
+    expect(createdRoom.room.level).toBe(1);
+
+    // Move host to N so S becomes a Bot -> tests bot declarer transfer on Level 1 start!
+    host.send({ type: 'TAKE_SEAT', seat: 'N' });
+    await host.waitForType('ROOM_STATE', (m) => m.room.yourSeat === 'N');
+
+    spectator.send({
+      type: 'JOIN_ROOM',
+      roomCode: hostSess.roomCode,
+      nickname: 'Level1Spec',
+    });
+    await spectator.waitForType('SESSION_READY');
+    await spectator.waitForType('ROOM_STATE');
+
+    host.send({ type: 'START_GAME' });
+
+    const startView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.phase === 'playing' &&
+        m.view.currentTrick.length === 0,
+    );
+    expect(startView.view.mode).toBe('bidding');
+    expect(startView.view.level).toBe(1);
+    expect(startView.view.legalBids).toEqual([]);
+    expect(startView.view.contract?.declarer).toBe('N');
+    expect(startView.view.dummySeat).toBe('S');
+    expect(startView.view.currentTurn).toBe('E');
+    expect(startView.view.allHands).toBeNull();
+    expect(startView.view.seed).toBeNull();
+    expect(startView.view.factSheets).not.toBeNull();
+    for (const s of ['N', 'E', 'S', 'W'] as const) {
+      expect(startView.view.factSheets![s].visible).toBe(true);
+      expect(startView.view.factSheets![s].hcp).toBeNull();
+      expect(startView.view.factSheets![s].suits).not.toBeNull();
+      expect(startView.view.factSheets![s].remainingSuits).toEqual(
+        startView.view.factSheets![s].suits,
+      );
+    }
+
+    // Declarer handoff chat emitted for Level 1 Bot S -> Human N
+    await host.waitForType(
+      'CHAT_MESSAGE',
+      (m) =>
+        m.message.kind === 'system' &&
+        m.message.text ===
+          'Level1North (North) took over as declarer from partner Bot (South).',
+    );
+
+    // Opening lead bot (E) automatically leads -> E's remainingSuits decrements by 1 in led suit!
+    const afterLeadView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.phase === 'playing' &&
+        m.view.currentTrick.length === 1 &&
+        m.view.currentTurn === 'S',
+    );
+
+    // Attempting to bid at Level 1 returns INVALID_PHASE
+    host.send({ type: 'MAKE_BID', bid: '1' });
+    expect((await host.waitForType('ERROR')).code).toBe('INVALID_PHASE');
+    const ledPlay = afterLeadView.view.currentTrick[0]!;
+    expect(ledPlay.seat).toBe('E');
+    expect(afterLeadView.view.activeControlSeat).toBe('N');
+    expect(afterLeadView.view.canAct).toBe(true);
+    expect(afterLeadView.view.factSheets!.E.suits).toEqual(
+      startView.view.factSheets!.E.suits,
+    );
+    expect(afterLeadView.view.factSheets!.E.remainingSuits![ledPlay.card.suit]).toBe(
+      startView.view.factSheets!.E.suits![ledPlay.card.suit] - 1,
+    );
+
+    // Spectator also receives sanitized live-decremented remainingSuits with no hidden hand leaks
+    const specAfterLead = await spectator.waitForType(
+      'GAME_VIEW',
+      (m) => m.view.dealNumber === 1 && m.view.currentTrick.length === 1,
+    );
+    expect(specAfterLead.view.allHands).toBeNull();
+    expect(specAfterLead.view.seed).toBeNull();
+    expect(specAfterLead.view.yourHand).toEqual([]);
+    expect(specAfterLead.view.factSheets!.E.remainingSuits![ledPlay.card.suit]).toBe(
+      startView.view.factSheets!.E.suits![ledPlay.card.suit] - 1,
+    );
+
+    // Human North plays dummy South's card -> S's remainingSuits decrements too
+    const dummyCard = afterLeadView.view.legalCards[0]!;
+    host.send({ type: 'PLAY_CARD', card: dummyCard });
+    const afterDummyPlay = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.currentTrick.length >= 2,
+    );
+    expect(afterDummyPlay.view.factSheets!.S.remainingSuits![dummyCard.suit]).toBe(
+      startView.view.factSheets!.S.suits![dummyCard.suit] - 1,
+    );
+
+    // REPLAY_HAND preserves the Level 1 contract and resets remainingSuits to starting suits
+    host.send({ type: 'REPLAY_HAND' });
+    const replayedView = await host.waitForType(
+      'GAME_VIEW',
+      (m) =>
+        m.view.dealNumber === 1 &&
+        m.view.phase === 'playing' &&
+        m.view.currentTrick.length === 0 &&
+        m.view.completedTricksCount === 0,
+    );
+    expect(replayedView.view.contract).toEqual(startView.view.contract);
+    expect(replayedView.view.factSheets!.E.remainingSuits).toEqual(
+      startView.view.factSheets!.E.suits,
+    );
+    expect(replayedView.view.factSheets!.S.remainingSuits).toEqual(
+      startView.view.factSheets!.S.suits,
+    );
   });
 });

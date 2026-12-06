@@ -22,7 +22,7 @@ function getSeatDisplayName(seat: Seat, seats: Record<Seat, SeatInfo>): string {
 }
 
 /**
- * Quiet editorial single-line turn cue supporting all 9 Handz levels.
+ * Quiet editorial single-line turn cue supporting all 10 Handz levels.
  */
 export function TurnBanner({
   view,

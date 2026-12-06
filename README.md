@@ -1,27 +1,28 @@
 # Handz
 
-**Handz** is accessible contract bridge for the modern web—built around a 9-level progressive bridge curriculum, instant solo play against a fair-information bot, live multiplayer tables with friends or open public rooms, and hands-on interactive lessons.
+**Handz** is accessible contract bridge for the modern web—built around a 10-level progressive bridge curriculum, instant solo play against a fair-information bot, live multiplayer tables with friends or open public rooms, on-command Rules & Solo Advice overlays, BBO/LIN/PBN teaching hand import, and hands-on interactive lessons.
 
 ## Features
 
-- **Play Solo (Instant)**: Jump straight into a deal locally against the shared `@handz/shared` game engine and smart fair-information bot—zero login wall, zero latency. Includes **Deal Inspector** (full 4-hand & trick-by-trick post-hand review), **Auction History**, **Replay from Trick**, **Claim Remaining Tricks**, **Session Score**, and **Hand History**.
-- **9-Level Progressive Bridge Curriculum**: Choose any level freely in Solo or Multiplayer to ramp smoothly from suit-count basics to full Contract Bridge:
+- **Play Solo (Instant)**: Jump straight into a deal locally against the shared `@handz/shared` game engine and smart fair-information bot—zero login wall, zero latency. Includes **On-Command Help** (Dark Green **Rules** everywhere + Light Green deterministic **Advice** in Solo), **Lesson Hands & BBO Import** (curated hands + BBO Handviewer URL / LIN / PBN import and shareable `/play?deal=...` links), **Deal Inspector** (full 4-hand & trick-by-trick post-hand review), **Auction History**, **Replay from Trick**, **Claim Remaining Tricks**, **Session Score**, and **Hand History**.
+- **10-Level Progressive Bridge Curriculum**: Choose any level freely in Solo or Multiplayer to ramp smoothly from live trick-taking basics to full Contract Bridge:
 
 | Level | Title | Key Mechanics |
 | :---: | :--- | :--- |
-| **1** | Suit Counts | Open Fact Sheets (suit lengths only), `1`–`7` level-only auction + strain pick, flat 30/trick + 50 making scoring |
-| **2** | HCP & Game Bonus | Full open Fact Sheets (suit lengths + HCP) and `+250` Game bonus at level 4+ |
-| **3** | Strains & Slams | Minor (20), Major (30), and NT (+10) scoring with 3NT / 4M / 5m games and Small/Grand Slam bonuses |
-| **4** | Level & Strain | Direct `1♣`–`7NT` strain bidding in bridge rank order (`♣ < ♦ < ♥ < ♠ < NT`) |
-| **5** | Doubles & Redoubles | Challenge opponents with Double (`X`) and Redouble (`XX`) with doubled trick scores, bonuses, and penalties |
-| **6** | Vulnerability | Standard 16-board duplicate vulnerability rotation and complete duplicate bridge scoring |
-| **7** | Memory Flip | Fact Sheets start open for bidding and Trick 1, then flip hidden after Trick 1 to train card counting |
-| **8** | Pass, Bid, Reveal | Fact Sheets start hidden; players may Reveal (`R`) once during the auction, and the first bidder of the final strain declares |
-| **9** | Bridge Graduation | Full Contract Bridge with no Fact Sheets, standard declarer rules, and an optional Bidding Guide |
+| **1** | Trick Play & Live Counts | Play right away (auto-contract) with large, live-decrementing suit counts (vertical side cards on desktop) |
+| **2** | Suit Counts & Bidding | Open starting suit lengths, `1`–`7` level-only auction + strain pick, flat 30/trick + 50 making scoring |
+| **3** | HCP & Game Bonus | Full open Fact Sheets (starting suit lengths + HCP) and `+250` Game bonus at level 4+ |
+| **4** | Strains & Slams | Minor (20), Major (30), and NT (+10) scoring with 3NT / 4M / 5m games and Small/Grand Slam bonuses |
+| **5** | Level & Strain | Direct `1♣`–`7NT` strain bidding in bridge rank order (`♣ < ♦ < ♥ < ♠ < NT`) |
+| **6** | Doubles & Redoubles | Challenge opponents with Double (`X`) and Redouble (`XX`) with doubled trick scores, bonuses, and penalties |
+| **7** | Vulnerability | Standard 16-board duplicate vulnerability rotation and complete duplicate bridge scoring |
+| **8** | Memory Flip | Fact Sheets start open for bidding and Trick 1, then flip hidden after Trick 1 to train card counting |
+| **9** | Pass, Bid, Reveal | Fact Sheets start hidden; players may Reveal (`R`) once during the auction, and the first bidder of the final strain declares |
+| **10** | Bridge Graduation | Full Contract Bridge with no Fact Sheets, standard declarer rules, and an optional Bidding Guide |
 
-- **Quick Play**: Automatically assigns a balanced contract (`assignAutoContract`) so players can skip the auction and jump straight into trick play.
+- **Quick Play**: Automatically assigns a balanced contract (`assignAutoContract`) so experienced players can skip the auction and Fact Sheets and jump straight into trick play.
 - **Live Multiplayer & Public Open Tables**:
-  - **Public Open Tables**: Browse live open rooms with mode, Handz level (`Lvl 1–9`), and seat counts, filter tables, and join in one click.
+  - **Public Open Tables**: Browse live open rooms with mode, Handz level (`Lvl 1–10`), and seat counts, filter tables, and join in one click.
   - **Private Rooms**: Create unlisted invite-only rooms with shareable 6-character codes (`/room/CODE`), 4-seat compass selection, host **Level / Mode / Kick / Lock / Bot / Return to Lobby** controls, mid-game bot-seat takeover, cumulative **Session Score**, **Claim Remaining Tricks**, safe quick-phrase & optional free chat, and automatic reconnect recovery.
 - **Interactive Playable Tutorial**: Guided playable lessons directly on the live table UI covering following suit, trump ("supersuits"), controlling Dummy, Fact Sheets & HCP, level+strain & Doubles, and Pass/Bid/Reveal.
 

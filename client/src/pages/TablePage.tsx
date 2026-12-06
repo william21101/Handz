@@ -10,6 +10,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Bot,
   Check,
   Copy,
@@ -22,11 +23,21 @@ import {
   HANDZ_LEVELS,
   LEVEL_CONFIGS,
   SEATS,
+  decodeTeachingDealParams,
+  encodeTeachingDealParams,
+  parseBridgeDeal,
+  type Card,
+  type Contract,
   type GameMode,
   type HandzLevel,
+  type Seat,
+  type TeachingDealUrlPayload,
 } from '@handz/shared';
 import { GameTable } from '../components/table/GameTable';
+import type { TeachingHelpContext } from '../components/table/liveHelpEngine';
+import { TeachingHandsModal } from '../components/table/TeachingHandsModal';
 import { SEAT_FULL_NAMES } from '../components/table/tableUtils';
+import { getTeachingHandById, type TeachingHand } from '../data/teachingHands';
 import { LocalGameController } from '../controllers/LocalGameController';
 import { remoteRoomController } from '../controllers/RemoteRoomController';
 import { getSanitizedNickname, useAppStore } from '../store/useAppStore';
@@ -40,7 +51,7 @@ function parseLevelParam(
 ): HandzLevel {
   if (raw === null || raw.trim().length === 0) return fallback;
   const num = Number(raw);
-  if (Number.isInteger(num) && num >= 1 && num <= 9) {
+  if (Number.isInteger(num) && num >= 1 && num <= 10) {
     return num as HandzLevel;
   }
   return fallback;
@@ -55,8 +66,94 @@ function parseSeedParam(raw: string | null): number | undefined {
   return undefined;
 }
 
+interface ResolvedCustomDeal {
+  key: string;
+  hands: Record<Seat, Card[]>;
+  dealer: Seat;
+  level: HandzLevel;
+  contract?: Contract;
+  teachingContext: TeachingHelpContext | null;
+  shareQuery: string;
+}
+
+function resolveCustomDealFromParams(
+  params: URLSearchParams,
+  fallbackLevel: HandzLevel,
+): ResolvedCustomDeal | null {
+  const teachingId = params.get('teaching')?.trim();
+  if (teachingId) {
+    const hand = getTeachingHandById(teachingId);
+    if (hand) {
+      try {
+        const parsed = parseBridgeDeal(hand.deal);
+        return {
+          key: `teaching:${hand.id}`,
+          hands: parsed.hands,
+          dealer: hand.dealer,
+          level: hand.level,
+          contract: hand.fixedContract,
+          teachingContext: {
+            title: hand.title,
+            concept: hand.concept,
+            contributor: hand.contributor,
+            ruleNotes: hand.ruleNotes,
+            adviceNotes: hand.adviceNotes,
+          },
+          shareQuery: `teaching=${encodeURIComponent(hand.id)}`,
+        };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  if (params.has('deal')) {
+    try {
+      const payload = decodeTeachingDealParams(params);
+      if (payload) {
+        const lvl =
+          payload.level !== undefined &&
+          Number.isInteger(payload.level) &&
+          payload.level >= 1 &&
+          payload.level <= 10
+            ? (payload.level as HandzLevel)
+            : fallbackLevel;
+        const hasNotes = Boolean(
+          payload.title ||
+            (payload.ruleNotes && payload.ruleNotes.length > 0) ||
+            (payload.adviceNotes && payload.adviceNotes.length > 0),
+        );
+        const canonicalParams = encodeTeachingDealParams({
+          ...payload,
+          level: lvl,
+        });
+        return {
+          key: `deal:${canonicalParams.toString()}`,
+          hands: payload.hands,
+          dealer: payload.dealer ?? 'S',
+          level: lvl,
+          contract: payload.contract,
+          teachingContext: hasNotes
+            ? {
+                title: payload.title ?? 'Imported Teaching Hand',
+                ruleNotes: payload.ruleNotes,
+                adviceNotes: payload.adviceNotes,
+              }
+            : null,
+          shareQuery: canonicalParams.toString(),
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 /**
- * Solo Play tabletop route (`/play?mode=bidding&level=1..9&seed=...` or `/play?mode=quick&seed=...`).
+ * Solo Play tabletop route (`/play?mode=bidding&level=1..10&seed=...`, `/play?mode=quick&seed=...`,
+ * `/play?teaching=<id>`, or `/play?deal=<hz1_...>`).
  * Runs the full `@handz/shared` engine + baselineBot locally via `LocalGameController`.
  */
 export function SoloTablePage() {
@@ -69,22 +166,38 @@ export function SoloTablePage() {
   const updatePrefs = useAppStore((s) => s.updatePrefs);
   const recordSoloHandResult = useAppStore((s) => s.recordSoloHandResult);
 
+  const [teachingModalOpen, setTeachingModalOpen] = useState(false);
+
+  const customDeal = useMemo(
+    () => resolveCustomDealFromParams(searchParams, lastLevel),
+    [searchParams, lastLevel],
+  );
+
   const modeParam: GameMode =
-    searchParams.get('mode') === 'quick' ? 'quick' : 'bidding';
+    !customDeal && searchParams.get('mode') === 'quick' ? 'quick' : 'bidding';
   const rawLevelParam = searchParams.get('level');
-  const levelParam: HandzLevel =
-    modeParam === 'quick' ? 3 : parseLevelParam(rawLevelParam, lastLevel);
-  const initialSeedParam = parseSeedParam(searchParams.get('seed'));
+  const levelParam: HandzLevel = customDeal
+    ? customDeal.level
+    : modeParam === 'quick'
+      ? 4
+      : parseLevelParam(rawLevelParam, lastLevel);
+  const initialSeedParam = customDeal
+    ? undefined
+    : parseSeedParam(searchParams.get('seed'));
 
   // Sync explicit URL level parameter into persisted lastLevel
   useEffect(() => {
+    if (customDeal) {
+      setLastLevel(customDeal.level);
+      return;
+    }
     if (modeParam === 'bidding' && rawLevelParam !== null) {
       const num = Number(rawLevelParam);
-      if (Number.isInteger(num) && num >= 1 && num <= 9) {
+      if (Number.isInteger(num) && num >= 1 && num <= 10) {
         setLastLevel(num as HandzLevel);
       }
     }
-  }, [modeParam, rawLevelParam, setLastLevel]);
+  }, [customDeal, modeParam, rawLevelParam, setLastLevel]);
 
   // Create controller once per mount, pause/resume safely across StrictMode cycles
   const controllerRef = useRef<LocalGameController | null>(null);
@@ -93,6 +206,9 @@ export function SoloTablePage() {
       mode: modeParam,
       level: levelParam,
       seed: initialSeedParam,
+      hands: customDeal?.hands,
+      dealer: customDeal?.dealer,
+      contract: customDeal?.contract,
       nickname: getSanitizedNickname(nickname),
       animationSpeed: prefs.animationSpeed,
       autoPlaySingletons: prefs.autoPlaySingletons,
@@ -123,8 +239,27 @@ export function SoloTablePage() {
   }, [controller, prefs.autoPlaySingletons]);
 
   const lastAppliedUrlSeedRef = useRef<number | undefined>(initialSeedParam);
+  const lastAppliedCustomKeyRef = useRef<string | null>(
+    customDeal?.key ?? null,
+  );
 
   useEffect(() => {
+    if (customDeal) {
+      if (customDeal.key !== lastAppliedCustomKeyRef.current) {
+        lastAppliedCustomKeyRef.current = customDeal.key;
+        lastAppliedUrlSeedRef.current = undefined;
+        controller.loadCustomDeal({
+          mode: 'bidding',
+          level: customDeal.level,
+          hands: customDeal.hands,
+          dealer: customDeal.dealer,
+          contract: customDeal.contract,
+        });
+      }
+      return;
+    }
+
+    lastAppliedCustomKeyRef.current = null;
     const seedChanged =
       initialSeedParam !== undefined &&
       initialSeedParam !== lastAppliedUrlSeedRef.current;
@@ -134,7 +269,7 @@ export function SoloTablePage() {
     } else {
       controller.setMode(modeParam, levelParam);
     }
-  }, [controller, modeParam, levelParam, initialSeedParam]);
+  }, [controller, customDeal, modeParam, levelParam, initialSeedParam]);
 
   const snap = useSyncExternalStore(
     controller.subscribe,
@@ -143,9 +278,10 @@ export function SoloTablePage() {
 
   const handleSelectModeOrLevel = (value: string) => {
     lastAppliedUrlSeedRef.current = undefined;
+    lastAppliedCustomKeyRef.current = null;
     if (value === 'quick') {
       setSearchParams({ mode: 'quick' }, { replace: true });
-      controller.setMode('quick', 3);
+      controller.setMode('quick', 4);
     } else {
       const nextLevel = parseLevelParam(value, lastLevel);
       setLastLevel(nextLevel);
@@ -158,8 +294,13 @@ export function SoloTablePage() {
   };
 
   const handleNextHand = () => {
-    if (searchParams.has('seed')) {
+    if (
+      searchParams.has('seed') ||
+      searchParams.has('teaching') ||
+      searchParams.has('deal')
+    ) {
       lastAppliedUrlSeedRef.current = undefined;
+      lastAppliedCustomKeyRef.current = null;
       const nextParams = new URLSearchParams();
       nextParams.set('mode', snap.mode);
       if (snap.mode === 'bidding') {
@@ -170,13 +311,29 @@ export function SoloTablePage() {
     controller.nextHand();
   };
 
+  const handlePlayTeachingHand = (hand: TeachingHand) => {
+    setTeachingModalOpen(false);
+    setLastLevel(hand.level);
+    setSearchParams({ teaching: hand.id }, { replace: true });
+  };
+
+  const handlePlayCustomDeal = (payload: TeachingDealUrlPayload) => {
+    setTeachingModalOpen(false);
+    const params = encodeTeachingDealParams(payload);
+    setSearchParams(params, { replace: true });
+  };
+
   const handleExit = () => {
     controller.dispose();
     navigate('/');
   };
 
   const dealShareUrl = useMemo(() => {
-    if (typeof window === 'undefined' || snap.view.seed === null) return null;
+    if (typeof window === 'undefined') return null;
+    if (customDeal) {
+      return `${window.location.origin}/play?${customDeal.shareQuery}`;
+    }
+    if (snap.view.seed === null) return null;
     const params = new URLSearchParams();
     params.set('mode', snap.mode);
     if (snap.mode === 'bidding') {
@@ -184,48 +341,74 @@ export function SoloTablePage() {
     }
     params.set('seed', String(snap.view.seed));
     return `${window.location.origin}/play?${params.toString()}`;
-  }, [snap.mode, snap.level, snap.view.seed]);
+  }, [customDeal, snap.mode, snap.level, snap.view.seed]);
 
-  const levelSwitcher = (
-    <select
-      aria-label="Select Handz level or Quick Play"
-      data-testid="solo-level-switcher"
-      value={snap.mode === 'quick' ? 'quick' : String(snap.level)}
-      onChange={(e) => handleSelectModeOrLevel(e.target.value)}
-      className="max-w-[180px] cursor-pointer truncate rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-1 text-xs font-medium text-[var(--hz-text)] hover:border-[var(--hz-border-strong)] sm:max-w-none hz-focus-ring"
-    >
-      {HANDZ_LEVELS.map((lvl) => (
-        <option key={lvl} value={String(lvl)}>
-          Lvl {lvl} · {LEVEL_CONFIGS[lvl].title}
-        </option>
-      ))}
-      <option value="quick">Quick Play (No Bidding)</option>
-    </select>
+  const headerControls = (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <select
+        aria-label="Select Handz level or Quick Play"
+        data-testid="solo-level-switcher"
+        value={snap.mode === 'quick' ? 'quick' : String(snap.level)}
+        onChange={(e) => handleSelectModeOrLevel(e.target.value)}
+        className="max-w-[165px] cursor-pointer truncate rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-1 text-xs font-medium text-[var(--hz-text)] hover:border-[var(--hz-border-strong)] sm:max-w-none hz-focus-ring"
+      >
+        {HANDZ_LEVELS.map((lvl) => (
+          <option key={lvl} value={String(lvl)}>
+            Lvl {lvl} · {LEVEL_CONFIGS[lvl].title}
+          </option>
+        ))}
+        <option value="quick">Quick Play (No Bidding)</option>
+      </select>
+
+      <button
+        type="button"
+        onClick={() => setTeachingModalOpen(true)}
+        data-testid="open-teaching-hands-btn"
+        title="Lesson Hands & Import from BBO"
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--hz-text-secondary)] transition-colors hover:border-[var(--hz-border-strong)] hover:text-[var(--hz-text)] hz-focus-ring"
+      >
+        <BookOpen className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Hands</span>
+      </button>
+    </div>
   );
 
   return (
-    <GameTable
-      view={snap.view}
-      seats={snap.seats}
-      prefs={prefs}
-      onChangePrefs={updatePrefs}
-      onMakeBid={controller.makeBid}
-      onChooseStrain={controller.chooseStrain}
-      onPlayCard={controller.playCard}
-      onNextHand={handleNextHand}
-      onReplayHand={controller.replayHand}
-      onClaimTricks={controller.claimTricks}
-      onReplayFromTrick={controller.replayFromTrick}
-      sessionScore={snap.sessionScore}
-      handHistory={snap.handHistory}
-      dealShareUrl={dealShareUrl}
-      onExit={handleExit}
-      onSkipTrickPause={controller.skipTrickPause}
-      isTrickPaused={snap.isTrickPaused}
-      canControlDeal={true}
-      headerExtra={levelSwitcher}
-      externalToast={snap.errorToast}
-    />
+    <>
+      <GameTable
+        view={snap.view}
+        seats={snap.seats}
+        prefs={prefs}
+        onChangePrefs={updatePrefs}
+        onMakeBid={controller.makeBid}
+        onChooseStrain={controller.chooseStrain}
+        onPlayCard={controller.playCard}
+        onNextHand={handleNextHand}
+        onReplayHand={controller.replayHand}
+        onClaimTricks={controller.claimTricks}
+        onReplayFromTrick={controller.replayFromTrick}
+        sessionScore={snap.sessionScore}
+        handHistory={snap.handHistory}
+        dealShareUrl={dealShareUrl}
+        onExit={handleExit}
+        onSkipTrickPause={controller.skipTrickPause}
+        isTrickPaused={snap.isTrickPaused}
+        canControlDeal={true}
+        allowAdvice={true}
+        teachingContext={customDeal?.teachingContext ?? null}
+        headerExtra={headerControls}
+        externalToast={snap.errorToast}
+      />
+
+      <TeachingHandsModal
+        open={teachingModalOpen}
+        fourColorDeck={prefs.fourColorDeck}
+        initialLevelFilter={snap.mode === 'bidding' ? snap.level : 'all'}
+        onPlayTeachingHand={handlePlayTeachingHand}
+        onPlayCustomDeal={handlePlayCustomDeal}
+        onClose={() => setTeachingModalOpen(false)}
+      />
+    </>
   );
 }
 
@@ -697,6 +880,7 @@ export function RoomTablePage() {
       onSkipTrickPause={remoteRoomController.skipTrickPause}
       isTrickPaused={remote.isTrickPaused}
       showChat={true}
+      allowAdvice={false}
       allowFreeChat={room.allowFreeChat}
       chatMessages={remote.chatMessages}
       unreadChatCount={remote.unreadChatCount}

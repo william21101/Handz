@@ -17,7 +17,7 @@ const MENU_MIN_HEIGHT = 180;
 const MENU_VIEWPORT_MARGIN = 12;
 
 /**
- * Split button: the main part starts a bidding game at the selected level,
+ * Split button: the main part starts a solo Handz game at the selected level (1–10),
  * and the chevron opens a menu to change the selected level without leaving the page.
  */
 export function PlayLevelSplitButton({
@@ -122,7 +122,9 @@ export function PlayLevelSplitButton({
           data-testid="cta-solo-bidding"
           className="flex min-w-0 flex-1 flex-col items-center justify-center py-1.5 pl-5 pr-2 leading-tight text-[var(--hz-text)] transition-colors hover:bg-[var(--hz-surface-subtle)] hz-focus-ring"
         >
-          <span className="text-sm font-semibold">Play with Bidding</span>
+          <span className="text-sm font-semibold">
+            {config.auctionKind === 'none' ? 'Play Handz' : 'Play with Bidding'}
+          </span>
           <span className="max-w-full truncate text-[11px] font-medium text-[var(--hz-text-secondary)]">
             Level {level} · {config.title}
           </span>

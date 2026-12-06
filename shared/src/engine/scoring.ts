@@ -73,17 +73,17 @@ function computeDoubledUndertrickPenalty(
 /**
  * Computes Handz score with itemized additive breakdown matching the active level:
  *
- * - Level 1 (`level1_flat`):
+ * - Levels 1–2 (`level1_flat`):
  *   - Made: 30/trick over 6 + 50 making bonus (flat for all strains)
  *   - Down: -50/undertrick
- * - Level 2 (`level2_game`):
- *   - Same as Level 1 + 250 Game bonus for bidding & making level 4+
- * - Levels 3–4 (`level3_strains_slams`):
+ * - Level 3 (`level2_game`):
+ *   - Same as Levels 1–2 + 250 Game bonus for bidding & making level 4+
+ * - Levels 4–5 (`level3_strains_slams`):
  *   - Minors 20/trick, Majors 30/trick, NT +10; +50 making; +250 Game (trick score >= 100);
  *     +500 Small Slam (bid 6); +500 additional Grand Slam (bid 7)
- * - Levels 5–9 (`full_bridge`):
+ * - Levels 6–10 (`full_bridge`):
  *   - Adds Double (×2) / Redouble (×4) trick score, insult bonus (+50 X / +100 XX),
- *     doubled overtricks & escalating undertricks, and Vulnerability (Level 6+):
+ *     doubled overtricks & escalating undertricks, and Vulnerability (Level 7+):
  *     Vul Game +450, Vul Small Slam +750, Vul Grand Slam +750, Vul penalties & overtricks.
  */
 export function scoreHand(
@@ -92,7 +92,7 @@ export function scoreHand(
   ewTricks: number,
   options: ScoreHandOptions = {},
 ): HandScore {
-  const level: HandzLevel = options.level ?? 3;
+  const level: HandzLevel = options.level ?? 4;
   const config = getLevelConfig(level);
   const declarerSide = getPartnership(contract.declarer);
   const targetTricks = 6 + contract.level;
@@ -149,7 +149,7 @@ export function scoreHand(
         declarerPoints += 250;
       }
     } else {
-      // Level 3–4 (`level3_strains_slams`) & Level 5–9 (`full_bridge`)
+      // Levels 4–5 (`level3_strains_slams`) & Levels 6–10 (`full_bridge`)
       const minor = isMinor(contract.strain);
       const perTrick = minor ? 20 : 30;
       const baseTrickPoints =

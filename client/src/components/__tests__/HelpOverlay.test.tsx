@@ -1,0 +1,593 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type {
+  Card,
+  FactSheetEntry,
+  HandScore,
+  SanitizedGameView,
+  Seat,
+  SeatInfo,
+  Suit,
+} from '@handz/shared';
+import { HelpOverlay } from '../table/HelpOverlay';
+import {
+  CARD_RANK_ORDER,
+  getRulesForView,
+  getSoloAdviceForView,
+  type TeachingHelpContext,
+} from '../table/liveHelpEngine';
+import { ShortcutsModal } from '../table/ShortcutsModal';
+import { TopBarHud } from '../table/TopBarHud';
+import { DEFAULT_UI_PREFERENCES } from '../table/tableUtils';
+import { TutorialCoach } from '../tutorial/TutorialCoach';
+import { TUTORIAL_LESSONS } from '../tutorial/tutorialData';
+
+afterEach(() => {
+  cleanup();
+});
+
+const SEATS: Record<Seat, SeatInfo> = {
+  N: { seat: 'N', type: 'bot', playerId: null, nickname: 'Partner', connected: true },
+  E: { seat: 'E', type: 'bot', playerId: null, nickname: 'East Bot', connected: true },
+  S: { seat: 'S', type: 'human', playerId: 'me', nickname: 'You', connected: true },
+  W: { seat: 'W', type: 'bot', playerId: null, nickname: 'West Bot', connected: true },
+};
+
+function card(suit: Suit, rank: Card['rank']): Card {
+  return { suit, rank };
+}
+
+function makeFactSheet(
+  suits: Record<Suit, number>,
+  hcp: number | null,
+  remainingSuits: Record<Suit, number> | null = null,
+): FactSheetEntry {
+  return {
+    suits,
+    remainingSuits,
+    hcp,
+    visible: true,
+    revealedByAction: false,
+  };
+}
+
+function makeView(overrides: Partial<SanitizedGameView> = {}): SanitizedGameView {
+  return {
+    viewerSeat: 'S',
+    yourHand: [
+      card('S', 14),
+      card('S', 13),
+      card('S', 7),
+      card('H', 14),
+      card('H', 6),
+      card('D', 12),
+      card('C', 5),
+    ],
+    dummySeat: 'N',
+    dummyHand: [
+      card('S', 12),
+      card('S', 4),
+      card('H', 9),
+      card('D', 14),
+      card('C', 10),
+    ],
+    allHands: null,
+    cardCounts: { N: 5, E: 5, S: 7, W: 5 },
+    factSheets: {
+      N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, null, { S: 2, H: 1, D: 1, C: 1 }),
+      E: makeFactSheet({ S: 2, H: 4, D: 3, C: 4 }, null, { S: 1, H: 2, D: 1, C: 1 }),
+      S: makeFactSheet({ S: 5, H: 3, D: 3, C: 2 }, null, { S: 3, H: 2, D: 1, C: 1 }),
+      W: makeFactSheet({ S: 2, H: 3, D: 4, C: 4 }, null, { S: 1, H: 0, D: 2, C: 2 }),
+    },
+    factSheetsFlipped: false,
+    legalCards: [card('H', 14), card('H', 6)],
+    legalBids: [],
+    canAct: true,
+    canClaimRemaining: false,
+    activeControlSeat: 'S',
+    contract: { level: 3, strain: 'S', declarer: 'S', doubled: 'none', vulnerable: false },
+    auction: [],
+    highestBid: null,
+    currentTurn: 'S',
+    currentTrick: [
+      { seat: 'W', card: card('H', 10) },
+      { seat: 'N', card: card('H', 4) },
+      { seat: 'E', card: card('H', 11) },
+    ],
+    lastTrick: null,
+    completedTricks: [],
+    completedTricksCount: 0,
+    dummyRevealed: true,
+    nsTricks: 0,
+    ewTricks: 0,
+    score: null,
+    mode: 'bidding',
+    level: 1,
+    vulnerability: 'none',
+    phase: 'playing',
+    dealer: 'W',
+    dealNumber: 1,
+    seed: null,
+    ...overrides,
+  };
+}
+
+describe('HelpOverlay & liveHelpEngine', () => {
+  it('renders Dark Green Rules including Order of Cards rank strip, Following Suit, Supersuit, and level rules', () => {
+    const view = makeView({ level: 1, phase: 'playing' });
+    render(
+      <HelpOverlay
+        open
+        view={view}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={() => {}}
+      />,
+    );
+
+    // Default tab in Solo is Advice; switch to Rules tab
+    const rulesTab = screen.getByTestId('help-rules-tab');
+    fireEvent.click(rulesTab);
+    expect(rulesTab.getAttribute('aria-selected')).toBe('true');
+
+    const ruleCards = screen.getAllByTestId('help-rule-card');
+    expect(ruleCards.length).toBeGreaterThanOrEqual(5);
+    for (const cardEl of ruleCards) {
+      expect(cardEl.getAttribute('data-help-kind')).toBe('rule');
+    }
+
+    const panelText = screen.getByTestId('help-rules-panel').textContent ?? '';
+    expect(panelText).toContain('Order of Cards');
+    expect(panelText).toContain('Following Suit');
+    expect(panelText).toContain('Winning a Trick & Supersuit (Trump)');
+    expect(panelText).toContain('Controlling Dummy');
+    expect(panelText).toContain('Live Suit Counters (Level 1)');
+    expect(panelText).toContain('Level 1 — Trick Play & Live Counts');
+
+    const rankStrip = screen.getByTestId('card-rank-strip');
+    for (const rank of CARD_RANK_ORDER) {
+      expect(rankStrip.textContent).toContain(rank);
+    }
+    expect(rankStrip.textContent).toContain('A>K>Q>J>10');
+  });
+
+  it('tailors getRulesForView across Quick Play, Memory Flip (Level 8), Reveal (Level 9), and Level 10', () => {
+    const quickRules = getRulesForView(
+      makeView({ mode: 'quick', factSheets: null }),
+    );
+    expect(quickRules.some((r) => r.title === 'Quick Play Rules')).toBe(true);
+    expect(quickRules.some((r) => r.id === 'suit-counters')).toBe(false);
+
+    const level8FlippedRules = getRulesForView(
+      makeView({ level: 8, factSheetsFlipped: true }),
+    );
+    expect(
+      level8FlippedRules.find((r) => r.id === 'suit-counters')?.summary,
+    ).toContain('flipped face-down');
+
+    const level9Rules = getRulesForView(
+      makeView({ level: 9, phase: 'bidding' }),
+    );
+    expect(level9Rules[0]?.title).toContain('Level 9');
+    expect(
+      level9Rules.find((r) => r.id === 'suit-counters')?.summary,
+    ).toContain('Reveal (R)');
+
+    const level10Rules = getRulesForView(
+      makeView({ level: 10, phase: 'bidding', factSheets: null }),
+    );
+    expect(level10Rules.some((r) => r.id === 'suit-counters')).toBe(false);
+    expect(
+      level10Rules.find((r) => r.id === 'current-level-rule')?.summary,
+    ).toContain('♣ < ♦ < ♥ < ♠ < NT');
+  });
+
+  it('renders Light Green Solo Advice by default for playing phase (following suit, void ruffing, leading, live void alert)', () => {
+    // 1. Following suit in 4th seat when opponent leads with J♥ -> win cheaply with A♥ + Level 1 live void alert (West 0 Hearts)
+    const followView = makeView({
+      level: 1,
+      phase: 'playing',
+      legalCards: [card('H', 14), card('H', 6)],
+    });
+    const { rerender } = render(
+      <HelpOverlay
+        open
+        view={followView}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('help-advice-tab').getAttribute('aria-selected')).toBe('true');
+    const adviceCards = screen.getAllByTestId('help-advice-card');
+    expect(adviceCards.length).toBeGreaterThanOrEqual(2);
+    for (const el of adviceCards) {
+      expect(el.getAttribute('data-help-kind')).toBe('advice');
+    }
+    const followText = screen.getByTestId('help-advice-panel').textContent ?? '';
+    expect(followText).toContain('A♥');
+    expect(followText).toContain('West has 0 Hearts');
+
+    // 2. Void in Diamonds with Spades trump -> suggests ruffing with 6♠
+    const voidRuffView = makeView({
+      level: 3,
+      phase: 'playing',
+      contract: { level: 3, strain: 'S', declarer: 'S', doubled: 'none', vulnerable: false },
+      yourHand: [card('S', 12), card('S', 6), card('C', 8), card('C', 4)],
+      legalCards: [card('S', 12), card('S', 6), card('C', 8), card('C', 4)],
+      currentTrick: [
+        { seat: 'W', card: card('D', 13) },
+        { seat: 'N', card: card('D', 3) },
+        { seat: 'E', card: card('D', 7) },
+      ],
+    });
+    rerender(
+      <HelpOverlay
+        open
+        view={voidRuffView}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={() => {}}
+      />,
+    );
+    const ruffText = screen.getByTestId('help-advice-panel').textContent ?? '';
+    expect(ruffText).toContain('Void in Diamonds');
+    expect(ruffText).toContain('ruff with 6♠');
+
+    // 3. Leading a fresh trick with opponent trumps out -> suggests drawing trumps
+    const leadView = makeView({
+      level: 4,
+      phase: 'playing',
+      currentTrick: [],
+      yourHand: [card('S', 14), card('S', 13), card('H', 14), card('D', 4)],
+      dummyHand: [card('S', 12), card('S', 7), card('C', 5), card('D', 2)],
+      legalCards: [card('S', 14), card('S', 13), card('H', 14), card('D', 4)],
+    });
+    rerender(
+      <HelpOverlay
+        open
+        view={leadView}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={() => {}}
+      />,
+    );
+    const leadText = screen.getByTestId('help-advice-panel').textContent ?? '';
+    expect(leadText).toContain('drawing Spades');
+    expect(leadText).toContain('A♥');
+  });
+
+  it('produces accurate deterministic Solo Advice for bidding, choose_strain, and scored phases', () => {
+    // Bidding phase: Level 3 with 14 HCP + Partner 12 HCP = 26 HCP & 9-card Spade fit -> Game!
+    const biddingView = makeView({
+      level: 3,
+      phase: 'bidding',
+      contract: null,
+      dummySeat: null,
+      dummyHand: null,
+      dummyRevealed: false,
+      currentTrick: [],
+      legalCards: [],
+      legalBids: ['P', '3', '4', '5', '6', '7'],
+      yourHand: [
+        card('S', 14), card('S', 13), card('S', 10), card('S', 7), card('S', 4),
+        card('H', 14), card('H', 8), card('H', 3),
+        card('D', 13), card('D', 9), card('D', 5),
+        card('C', 6), card('C', 2),
+      ],
+      factSheets: {
+        N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 12),
+        E: makeFactSheet({ S: 2, H: 3, D: 3, C: 5 }, 7),
+        S: makeFactSheet({ S: 5, H: 3, D: 3, C: 2 }, 14),
+        W: makeFactSheet({ S: 2, H: 4, D: 4, C: 3 }, 7),
+      },
+    });
+    const biddingAdvice = getSoloAdviceForView(biddingView, SEATS);
+    const biddingJoined = biddingAdvice.map((a) => `${a.title} ${a.body}`).join(' ');
+    expect(biddingJoined).toContain('14 HCP');
+    expect(biddingJoined).toContain('9-card Spades fit');
+    expect(biddingJoined).toContain('26 HCP');
+    expect(biddingJoined).toContain('Level 4+');
+
+    // Level 9 Reveal reminder
+    const level9BidAdvice = getSoloAdviceForView(
+      makeView({
+        level: 9,
+        phase: 'bidding',
+        contract: null,
+        legalBids: ['P', 'R', '1S', '2H'],
+        factSheets: {
+          N: { suits: null, hcp: null, visible: false, revealedByAction: false },
+          E: { suits: null, hcp: null, visible: false, revealedByAction: false },
+          S: { suits: null, hcp: null, visible: false, revealedByAction: false },
+          W: { suits: null, hcp: null, visible: false, revealedByAction: false },
+        },
+      }),
+      SEATS,
+    );
+    expect(level9BidAdvice.some((a) => a.title.includes('Reveal (R)'))).toBe(true);
+
+    // Level 10 Standard American guide reminder
+    const level10BidAdvice = getSoloAdviceForView(
+      makeView({
+        level: 10,
+        phase: 'bidding',
+        contract: null,
+        factSheets: null,
+        highestBid: null,
+        legalBids: ['P', '1C', '1D', '1H', '1S', '1NT'],
+        yourHand: [
+          card('S', 14), card('S', 12), card('S', 6),
+          card('H', 13), card('H', 11), card('H', 5),
+          card('D', 14), card('D', 9), card('D', 4), card('D', 2),
+          card('C', 13), card('C', 8), card('C', 3),
+        ],
+      }),
+      SEATS,
+    );
+    const l10Text = level10BidAdvice.map((a) => `${a.title} ${a.body}`).join(' ');
+    expect(l10Text).toContain('1NT = 15–17 balanced');
+    expect(l10Text).toContain('1NT opening');
+
+    // Choose Strain: 9-card Heart fit -> Pick Hearts
+    const chooseStrainFitAdvice = getSoloAdviceForView(
+      makeView({
+        level: 3,
+        phase: 'choose_strain',
+        contract: null,
+        highestBid: { seat: 'S', level: 4, doubled: 'none' },
+        yourHand: [
+          card('S', 9), card('S', 5),
+          card('H', 14), card('H', 13), card('H', 11), card('H', 8), card('H', 3),
+          card('D', 13), card('D', 7), card('D', 4),
+          card('C', 10), card('C', 6), card('C', 2),
+        ],
+        factSheets: {
+          N: makeFactSheet({ S: 3, H: 4, D: 3, C: 3 }, 12),
+          E: makeFactSheet({ S: 4, H: 2, D: 4, C: 3 }, 8),
+          S: makeFactSheet({ S: 2, H: 5, D: 3, C: 3 }, 14),
+          W: makeFactSheet({ S: 4, H: 2, D: 3, C: 4 }, 6),
+        },
+      }),
+      SEATS,
+    );
+    expect(chooseStrainFitAdvice[0]?.title).toContain('Hearts');
+    expect(chooseStrainFitAdvice[0]?.title).toContain('9-card fit');
+
+    // Choose Strain: Balanced with no 8-card fit -> Pick No Trump
+    const chooseStrainNtAdvice = getSoloAdviceForView(
+      makeView({
+        level: 3,
+        phase: 'choose_strain',
+        contract: null,
+        highestBid: { seat: 'S', level: 3, doubled: 'none' },
+        yourHand: [
+          card('S', 14), card('S', 10), card('S', 4),
+          card('H', 13), card('H', 9), card('H', 5),
+          card('D', 14), card('D', 8), card('D', 3), card('D', 2),
+          card('C', 12), card('C', 7), card('C', 6),
+        ],
+        factSheets: {
+          N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 12),
+          E: makeFactSheet({ S: 3, H: 4, D: 3, C: 3 }, 7),
+          S: makeFactSheet({ S: 3, H: 3, D: 4, C: 3 }, 13),
+          W: makeFactSheet({ S: 3, H: 3, D: 3, C: 4 }, 8),
+        },
+      }),
+      SEATS,
+    );
+    expect(chooseStrainNtAdvice[0]?.title).toContain('No Trump (NT)');
+
+    // Scored phase: summarizes tricks vs target and takeaway
+    const score: HandScore = {
+      contract: { level: 4, strain: 'S', declarer: 'S', doubled: 'none', vulnerable: false },
+      declarerSide: 'NS',
+      targetTricks: 10,
+      tricksWon: 9,
+      made: false,
+      overtricks: 0,
+      undertricks: 1,
+      declarerPoints: -50,
+      nsDelta: 0,
+      ewDelta: 50,
+      breakdown: [{ label: 'Undertrick (-1)', points: -50 }],
+    };
+    const scoredAdvice = getSoloAdviceForView(
+      makeView({
+        phase: 'scored',
+        contract: score.contract,
+        score,
+        nsTricks: 9,
+        ewTricks: 4,
+      }),
+      SEATS,
+    );
+    const scoredText = scoredAdvice.map((a) => `${a.title} ${a.body}`).join(' ');
+    expect(scoredText).toContain('9/10 tricks');
+    expect(scoredText).toContain('Inspect Deal');
+    expect(scoredText).toContain('Replay from Trick');
+  });
+
+  it('STRICTLY hides Advice tab and Advice cards when allowAdvice={false} (Multiplayer), even with teachingContext adviceNotes', () => {
+    const teachingContext: TeachingHelpContext = {
+      title: 'Ruffing Losers',
+      concept: 'Trump Control',
+      ruleNotes: ['A trump card beats any card of a non-trump suit.'],
+      adviceNotes: ['Secret solo tip that must never appear in Multiplayer!'],
+    };
+
+    render(
+      <HelpOverlay
+        open
+        view={makeView()}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice={false}
+        teachingContext={teachingContext}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-advice-card')).toBeNull();
+    expect(screen.queryByTestId('help-advice-panel')).toBeNull();
+    expect(document.querySelectorAll('[data-help-kind="advice"]')).toHaveLength(0);
+    expect(screen.queryByText(/Secret solo tip/)).toBeNull();
+
+    // Dark Green Rules (including teaching ruleNotes) ARE shown
+    expect(screen.getByTestId('help-rules-panel')).toBeTruthy();
+    const ruleCards = screen.getAllByTestId('help-rule-card');
+    expect(ruleCards.length).toBeGreaterThanOrEqual(5);
+    expect(screen.getByText('A trump card beats any card of a non-trump suit.')).toBeTruthy();
+  });
+
+  it('displays teachingContext custom ruleNotes (Dark Green) and adviceNotes (Light Green) in Solo mode', () => {
+    const teachingContext: TeachingHelpContext = {
+      title: 'Overruffing the Ace',
+      concept: 'Supersuit Play',
+      contributor: 'Coach Dick',
+      ruleNotes: ['When void in the led suit, you may play a higher trump to overruff.'],
+      adviceNotes: ['Play your Queen of Spades to beat East’s 8 of Spades cleanly.'],
+    };
+
+    render(
+      <HelpOverlay
+        open
+        view={makeView()}
+        seats={SEATS}
+        fourColorDeck
+        allowAdvice
+        teachingContext={teachingContext}
+        onClose={() => {}}
+      />,
+    );
+
+    // Advice tab active by default -> custom Light Green teaching advice note at top
+    const firstAdvice = screen.getAllByTestId('help-advice-card')[0]!;
+    expect(firstAdvice.getAttribute('data-help-kind')).toBe('advice');
+    expect(firstAdvice.getAttribute('data-teaching-note')).toBe('true');
+    expect(firstAdvice.textContent).toContain('Overruffing the Ace');
+    expect(firstAdvice.textContent).toContain('Coach Dick');
+    expect(firstAdvice.textContent).toContain('Queen of Spades');
+
+    // Switch to Rules tab -> custom Dark Green teaching rule note at top
+    fireEvent.click(screen.getByTestId('help-rules-tab'));
+    const firstRule = screen.getAllByTestId('help-rule-card')[0]!;
+    expect(firstRule.getAttribute('data-help-kind')).toBe('rule');
+    expect(firstRule.getAttribute('data-teaching-note')).toBe('true');
+    expect(firstRule.textContent).toContain('Overruffing the Ace');
+    expect(firstRule.textContent).toContain('higher trump to overruff');
+  });
+
+  it('closes cleanly on Close button and Escape, and renders nothing when closed', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <HelpOverlay
+        open
+        view={makeView()}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByTestId('help-overlay')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <HelpOverlay
+        open={false}
+        view={makeView()}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        onClose={onClose}
+      />,
+    );
+    expect(screen.queryByTestId('help-overlay')).toBeNull();
+  });
+
+  it('integrates TopBarHud Help button, ShortcutsModal Level 9 & H shortcut, and TutorialCoach unified green styling', () => {
+    const onToggleHelp = vi.fn();
+    render(
+      <TopBarHud
+        view={makeView()}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        helpOpen
+        onToggleHelp={onToggleHelp}
+      />,
+    );
+
+    const helpBtn = screen.getByTestId('toggle-help-btn');
+    expect(helpBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(helpBtn.getAttribute('title')).toBe('Help (H)');
+    fireEvent.click(helpBtn);
+    expect(onToggleHelp).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    render(<ShortcutsModal open onClose={() => {}} />);
+    const shortcutsText = screen.getByTestId('shortcuts-modal').textContent ?? '';
+    expect(shortcutsText).toContain('Reveal (Level 9)');
+    expect(shortcutsText).toContain('Toggle Help (Rules & Advice)');
+
+    cleanup();
+
+    // TutorialCoach unified Dark Green Rule + Light Green Advice + 10-level copy
+    const { rerender } = render(
+      <TutorialCoach
+        lessonIndex={0}
+        stepIndex={0}
+        status="hint"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-help-kind="rule"]')).toBeTruthy();
+    expect(document.querySelector('[data-help-kind="advice"]')).toBeTruthy();
+
+    rerender(
+      <TutorialCoach
+        lessonIndex={TUTORIAL_LESSONS.length - 1}
+        stepIndex={0}
+        status="course_complete"
+        onSelectLesson={() => {}}
+        onNext={() => {}}
+        onRestartCourse={() => {}}
+        onFinishToSolo={() => {}}
+      />,
+    );
+    const coachText = screen.getByTestId('tutorial-coach').textContent ?? '';
+    expect(coachText).toContain('Level 9 Reveal');
+    expect(coachText).toContain('all 10 Handz levels');
+
+    // Verify tutorialData Flat 1–10 level alignment & legalBids
+    const lesson4 = TUTORIAL_LESSONS.find((l) => l.id === 'bidding-mini-hand')!;
+    const lesson5 = TUTORIAL_LESSONS.find((l) => l.id === 'fact-sheets-hcp')!;
+    const lesson6 = TUTORIAL_LESSONS.find((l) => l.id === 'strain-and-doubles')!;
+    const lesson7 = TUTORIAL_LESSONS.find((l) => l.id === 'memory-and-reveal')!;
+    expect(lesson4.steps[0]!.view.level).toBe(2);
+    expect(lesson5.steps[0]!.view.level).toBe(3);
+    expect(lesson5.steps[0]!.view.legalBids).toContain('4');
+    expect(lesson6.steps[0]!.view.level).toBe(5);
+    expect(lesson6.steps[0]!.view.legalBids).toContain('2S');
+    expect(lesson6.steps[1]!.view.level).toBe(6);
+    expect(lesson6.steps[1]!.view.legalBids).toContain('X');
+    expect(lesson7.steps[0]!.view.level).toBe(9);
+    expect(lesson7.steps[0]!.view.legalBids).toContain('R');
+  });
+});

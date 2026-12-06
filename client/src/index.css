@@ -52,6 +52,18 @@
   --hz-info: #1d4ed8;
   --hz-info-soft: #eff6ff;
 
+  /* Learning & Help System — Dark Green (Rules) & Light Green (Solo Advice) */
+  --hz-rule-bg: #e7f3eb;
+  --hz-rule-border: #164a28;
+  --hz-rule-badge-bg: #164a28;
+  --hz-rule-badge-text: #ffffff;
+  --hz-rule-text: #0f2e1a;
+  --hz-advice-bg: #eefaf0;
+  --hz-advice-border: #68b874;
+  --hz-advice-badge-bg: #cdeed2;
+  --hz-advice-badge-text: #184a26;
+  --hz-advice-text: #1b4326;
+
   /* Crisp printed playing cards */
   --hz-card-face: #ffffff;
   --hz-card-face-edge: #121212;
@@ -118,6 +130,18 @@
   --hz-danger-soft: rgba(239, 83, 80, 0.16);
   --hz-info: #60a5fa;
   --hz-info-soft: rgba(96, 165, 250, 0.16);
+
+  /* Learning & Help System — Dark Green (Rules) & Light Green (Solo Advice) */
+  --hz-rule-bg: #112418;
+  --hz-rule-border: #2c7a47;
+  --hz-rule-badge-bg: #1e5e35;
+  --hz-rule-badge-text: #ecfdf3;
+  --hz-rule-text: #d7f3df;
+  --hz-advice-bg: rgba(110, 214, 134, 0.12);
+  --hz-advice-border: #7ad88f;
+  --hz-advice-badge-bg: rgba(122, 216, 143, 0.22);
+  --hz-advice-badge-text: #baf2c6;
+  --hz-advice-text: #e3f9e8;
 
   /* Printed cards stay crisp white paper */
   --hz-card-face: #faf9f6;

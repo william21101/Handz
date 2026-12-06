@@ -178,7 +178,7 @@ describe('LocalGameController', () => {
     const onHandScored = vi.fn();
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 1,
+      level: 2,
       seed: 999,
       dealer: 'S',
       bot: passOnlyBot,
@@ -229,7 +229,7 @@ describe('LocalGameController', () => {
     // Give E/W all 13 Clubs and Diamonds while S bids an impossible 7NT (must go down!)
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 3,
+      level: 4,
       seed: 404,
       dealer: 'S',
       hands: {
@@ -429,7 +429,7 @@ describe('LocalGameController', () => {
   it('redeals cleanly on 4 consecutive passes in Solo Bidding mode', () => {
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 1,
+      level: 2,
       seed: 77,
       dealer: 'S',
       bot: passOnlyBot,
@@ -503,7 +503,7 @@ describe('LocalGameController', () => {
 
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 4,
+      level: 5,
       seed: 321,
       dealer: 'S',
       bot: northWinsBot,
@@ -540,7 +540,7 @@ describe('LocalGameController', () => {
     // W holds all Clubs, N all Hearts, E all Diamonds, S all Spades -> W wins Trick 1!
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 3,
+      level: 4,
       seed: 515,
       dealer: 'S',
       animationSpeed: 'normal',
@@ -610,7 +610,7 @@ describe('LocalGameController', () => {
     // 1. Forced pass during bidding (legalBids.length === 1 after bid of 7)
     const bidCtrl = new LocalGameController({
       mode: 'bidding',
-      level: 3,
+      level: 4,
       seed: 601,
       dealer: 'S',
       animationSpeed: 'normal',
@@ -634,7 +634,7 @@ describe('LocalGameController', () => {
     // Real bidding decision (after bid of 2, legalBids.length > 1) still uses full 450ms
     const realBidCtrl = new LocalGameController({
       mode: 'bidding',
-      level: 3,
+      level: 4,
       seed: 602,
       dealer: 'S',
       animationSpeed: 'normal',
@@ -769,7 +769,7 @@ describe('LocalGameController', () => {
     // Dynamic setAnimationSpeed('turbo') also applies turbo trivial delay (15ms)
     const bidCtrl = new LocalGameController({
       mode: 'bidding',
-      level: 3,
+      level: 4,
       seed: 708,
       dealer: 'S',
       animationSpeed: 'normal',
@@ -797,7 +797,7 @@ describe('LocalGameController', () => {
     // East declares 4S (both E & W are bots, so East stays declarer).
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 4,
+      level: 5,
       seed: 808,
       dealer: 'E',
       hands: {
@@ -921,7 +921,7 @@ describe('LocalGameController', () => {
     expect(ctrlSetMode.getSnapshot().isTrickPaused).toBe(true);
     expect(onScoredSetMode).toHaveBeenCalledTimes(0);
 
-    ctrlSetMode.setMode('bidding', 4, 222);
+    ctrlSetMode.setMode('bidding', 5, 222);
     expect(onScoredSetMode).toHaveBeenCalledTimes(1);
     expect(ctrlSetMode.getSnapshot().sessionScore.handsPlayed).toBe(1);
     expect(ctrlSetMode.getSnapshot().handHistory).toHaveLength(1);
@@ -984,7 +984,7 @@ describe('LocalGameController', () => {
   it('restarts or clears active errorToast cleanly across pause() -> resume() cycles', () => {
     const ctrl = new LocalGameController({
       mode: 'bidding',
-      level: 1,
+      level: 2,
       seed: 77,
       dealer: 'S',
       bot: passOnlyBot,
@@ -1014,7 +1014,7 @@ describe('LocalGameController', () => {
     // 2. Long pause exceeding TTL -> resume clears expired toast immediately and notifies listeners
     const ctrl2 = new LocalGameController({
       mode: 'bidding',
-      level: 1,
+      level: 2,
       seed: 78,
       dealer: 'S',
       bot: passOnlyBot,
@@ -1040,5 +1040,175 @@ describe('LocalGameController', () => {
 
     ctrl.dispose();
     ctrl2.dispose();
+  });
+
+  it('starts Level 1 directly in play with live-decrementing remainingSuits and honors optional contract', () => {
+    const hands = makeAllSpadesSouthHands();
+    const ctrl = new LocalGameController({
+      mode: 'bidding',
+      level: 1,
+      hands,
+      contract: { level: 3, strain: 'S', declarer: 'S' },
+      timings: { botMoveMs: 50, trickPauseMs: 200 },
+    });
+
+    const initial = ctrl.getSnapshot();
+    expect(initial.mode).toBe('bidding');
+    expect(initial.level).toBe(1);
+    expect(initial.view.phase).toBe('playing');
+    expect(initial.view.contract).toEqual({
+      level: 3,
+      strain: 'S',
+      declarer: 'S',
+      doubled: 'none',
+      vulnerable: false,
+    });
+    expect(initial.view.factSheets?.W.hcp).toBeNull();
+    expect(initial.view.factSheets?.W.suits).toEqual({ S: 0, H: 0, D: 0, C: 13 });
+    expect(initial.view.factSheets?.W.remainingSuits).toEqual({ S: 0, H: 0, D: 0, C: 13 });
+    expect(initial.view.factSheets?.N.remainingSuits).toEqual({ S: 0, H: 13, D: 0, C: 0 });
+    expect(initial.view.factSheets?.E.remainingSuits).toEqual({ S: 0, H: 0, D: 13, C: 0 });
+    expect(initial.view.factSheets?.S.remainingSuits).toEqual({ S: 13, H: 0, D: 0, C: 0 });
+
+    // West leads a Club -> West remainingSuits.C drops from 13 to 12 while initial suits stays 13
+    vi.advanceTimersByTime(50);
+    const afterLead = ctrl.getSnapshot();
+    expect(afterLead.view.factSheets?.W.suits?.C).toBe(13);
+    expect(afterLead.view.factSheets?.W.remainingSuits?.C).toBe(12);
+
+    // North plays a Heart, East plays a Diamond, South ruffs with a Spade
+    ctrl.playCard(afterLead.view.legalCards[0]!);
+    expect(ctrl.getSnapshot().view.factSheets?.N.remainingSuits?.H).toBe(12);
+
+    vi.advanceTimersByTime(50);
+    expect(ctrl.getSnapshot().view.factSheets?.E.remainingSuits?.D).toBe(12);
+
+    ctrl.playCard(ctrl.getSnapshot().view.legalCards[0]!);
+    expect(ctrl.getSnapshot().view.factSheets?.S.remainingSuits?.S).toBe(12);
+
+    // Replay preserves the explicit Level 1 contract and resets remainingSuits to 13
+    ctrl.replayHand();
+    const replayed = ctrl.getSnapshot();
+    expect(replayed.view.phase).toBe('playing');
+    expect(replayed.view.contract?.level).toBe(3);
+    expect(replayed.view.contract?.strain).toBe('S');
+    expect(replayed.view.factSheets?.W.remainingSuits?.C).toBe(13);
+
+    ctrl.dispose();
+  });
+
+  it('loadCustomDeal resets timers, toasts, pausedTrick, and snapshots, then emits and schedules bots', () => {
+    const ctrl = new LocalGameController({
+      mode: 'bidding',
+      level: 2,
+      seed: 101,
+      dealer: 'S',
+      bot: passOnlyBot,
+      timings: { botMoveMs: 50, trickPauseMs: 200 },
+    });
+
+    // Trigger an active toast on the initial deal
+    ctrl.makeBid('P');
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(50);
+    expect(ctrl.getSnapshot().errorToast).not.toBeNull();
+    expect(ctrl.getSnapshot().view.dealNumber).toBe(2);
+
+    const listener = vi.fn();
+    ctrl.subscribe(listener);
+    listener.mockClear();
+
+    // Load a Level 1 custom teaching deal with a fixed 2NT contract by South
+    const customHands = makeAllSpadesSouthHands();
+    ctrl.loadCustomDeal({
+      mode: 'bidding',
+      level: 1,
+      hands: customHands,
+      dealer: 'W',
+      contract: { level: 2, strain: 'NT', declarer: 'S' },
+    });
+
+    const loaded = ctrl.getSnapshot();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(loaded.errorToast).toBeNull();
+    expect(loaded.isTrickPaused).toBe(false);
+    expect(loaded.mode).toBe('bidding');
+    expect(loaded.level).toBe(1);
+    expect(loaded.view.dealNumber).toBe(1);
+    expect(loaded.view.dealer).toBe('W');
+    expect(loaded.view.phase).toBe('playing');
+    expect(loaded.view.contract).toEqual({
+      level: 2,
+      strain: 'NT',
+      declarer: 'S',
+      doubled: 'none',
+      vulnerable: false,
+    });
+    expect(loaded.view.currentTurn).toBe('W');
+    expect(loaded.view.factSheets?.W.remainingSuits?.C).toBe(13);
+
+    // West bot opening lead is scheduled automatically
+    vi.advanceTimersByTime(50);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(1);
+    expect(ctrl.getSnapshot().view.currentTrick[0]?.seat).toBe('W');
+
+    // Trick 0 snapshot was recorded so replayFromTrick(0) works cleanly
+    ctrl.replayFromTrick(0);
+    expect(ctrl.getSnapshot().view.currentTrick).toHaveLength(0);
+    expect(ctrl.getSnapshot().view.completedTricksCount).toBe(0);
+
+    ctrl.dispose();
+  });
+
+  it('shows the Memory Flip toast after Trick 1 on Level 8 (and not on Level 7)', () => {
+    const hands = makeAllSpadesSouthHands();
+
+    // Level 7 (Vulnerability) keeps Fact Sheets open after Trick 1 -> no Memory Flip toast
+    const ctrl7 = new LocalGameController({
+      mode: 'bidding',
+      level: 7,
+      dealer: 'S',
+      hands,
+      bot: passOnlyBot,
+      timings: { botMoveMs: 25, trickPauseMs: 200 },
+    });
+    ctrl7.makeBid('1S');
+    vi.advanceTimersByTime(25);
+    vi.advanceTimersByTime(25);
+    vi.advanceTimersByTime(25);
+    expect(ctrl7.getSnapshot().view.phase).toBe('playing');
+    vi.advanceTimersByTime(25); // W leads
+    ctrl7.playCard(ctrl7.getSnapshot().view.legalCards[0]!); // N
+    vi.advanceTimersByTime(25); // E
+    ctrl7.playCard(ctrl7.getSnapshot().view.legalCards[0]!); // S completes Trick 1
+    expect(ctrl7.getSnapshot().errorToast).toBeNull();
+    expect(ctrl7.getSnapshot().view.factSheetsFlipped).toBe(false);
+    ctrl7.dispose();
+
+    // Level 8 (Memory Flip) flips Fact Sheets hidden and fires the info toast after Trick 1
+    const ctrl8 = new LocalGameController({
+      mode: 'bidding',
+      level: 8,
+      dealer: 'S',
+      hands,
+      bot: passOnlyBot,
+      timings: { botMoveMs: 25, trickPauseMs: 200 },
+    });
+    ctrl8.makeBid('1S');
+    vi.advanceTimersByTime(25);
+    vi.advanceTimersByTime(25);
+    vi.advanceTimersByTime(25);
+    expect(ctrl8.getSnapshot().view.phase).toBe('playing');
+    vi.advanceTimersByTime(25); // W leads
+    ctrl8.playCard(ctrl8.getSnapshot().view.legalCards[0]!); // N
+    vi.advanceTimersByTime(25); // E
+    ctrl8.playCard(ctrl8.getSnapshot().view.legalCards[0]!); // S completes Trick 1
+    expect(ctrl8.getSnapshot().view.factSheetsFlipped).toBe(true);
+    expect(ctrl8.getSnapshot().errorToast?.tone).toBe('info');
+    expect(ctrl8.getSnapshot().errorToast?.message).toContain(
+      'Trick 1 complete — Fact Sheets flipped hidden!',
+    );
+    ctrl8.dispose();
   });
 });

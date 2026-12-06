@@ -40,6 +40,7 @@ export interface CreateGameOptions {
   dealNumber?: number;
   seed?: number;
   hands?: Record<Seat, Card[]>;
+  contract?: Contract;
 }
 
 /**
@@ -133,14 +134,15 @@ function countSuits(hand: readonly Card[]): Record<Suit, number> {
 }
 
 /**
- * Initializes a new GameState in either 'quick' or 'bidding' (Handz Levels 1–9) mode.
+ * Initializes a new GameState in either 'quick' or 'bidding' (Handz Levels 1–10) mode.
  */
 export function createGame(options: CreateGameOptions): GameState {
   const dealer = options.dealer ?? 'S';
   const dealNumber = options.dealNumber ?? 1;
   const level: HandzLevel =
-    options.level ?? (options.mode === 'quick' ? 3 : 1);
+    options.level ?? (options.mode === 'quick' ? 4 : 1);
   const config = getLevelConfig(level);
+  const skipAuction = options.mode === 'quick' || config.auctionKind === 'none';
   const vulnerability = config.hasVulnerability
     ? getBoardVulnerability(dealNumber)
     : 'none';
@@ -156,7 +158,7 @@ export function createGame(options: CreateGameOptions): GameState {
       W: sortHand(options.hands.W),
     };
     seed = options.seed !== undefined ? Math.trunc(options.seed) : 1;
-  } else if (options.mode === 'quick') {
+  } else if (skipAuction) {
     const dealt = dealHands({ minNsHcp: 17, seed: options.seed });
     baseHands = dealt.hands;
     seed = dealt.seed;
@@ -166,14 +168,16 @@ export function createGame(options: CreateGameOptions): GameState {
     seed = dealt.seed;
   }
 
-  if (options.mode === 'quick') {
-    const autoContract = assignAutoContract(baseHands.N, baseHands.S);
+  if (skipAuction) {
+    const baseContract =
+      options.contract ?? assignAutoContract(baseHands.N, baseHands.S);
     const contract: Contract = {
-      ...autoContract,
-      doubled: 'none',
+      ...baseContract,
+      doubled: options.contract?.doubled ?? 'none',
       vulnerable:
-        config.hasVulnerability &&
-        isSideVulnerable(vulnerability, partnershipOf(autoContract.declarer)),
+        options.contract?.vulnerable ??
+        (config.hasVulnerability &&
+          isSideVulnerable(vulnerability, partnershipOf(baseContract.declarer))),
     };
     const sortedHands: Record<Seat, Card[]> = {
       N: sortHand(baseHands.N, contract.strain),
@@ -183,7 +187,7 @@ export function createGame(options: CreateGameOptions): GameState {
     };
 
     return {
-      mode: 'quick',
+      mode: options.mode,
       level,
       vulnerability,
       phase: 'playing',
@@ -232,8 +236,11 @@ export function createGame(options: CreateGameOptions): GameState {
 
 /**
  * Restarts the exact same deal (initialHands, seed, mode, level, dealer, dealNumber).
+ * Preserves the assigned contract on play-only deals (Quick Play / Level 1).
  */
 export function replayGame(state: GameState): GameState {
+  const skipAuction =
+    state.mode === 'quick' || getLevelConfig(state.level).auctionKind === 'none';
   return createGame({
     mode: state.mode,
     level: state.level,
@@ -241,6 +248,8 @@ export function replayGame(state: GameState): GameState {
     dealNumber: state.dealNumber,
     seed: state.seed,
     hands: cloneHands(state.initialHands),
+    contract:
+      skipAuction && state.contract ? { ...state.contract } : undefined,
   });
 }
 
@@ -1032,6 +1041,7 @@ function buildFactSheets(state: GameState): {
     if (!visible) {
       return {
         suits: null,
+        remainingSuits: null,
         hcp: null,
         visible: false,
         revealedByAction,
@@ -1040,6 +1050,7 @@ function buildFactSheets(state: GameState): {
     const hand = state.initialHands[seat];
     return {
       suits: countSuits(hand),
+      remainingSuits: config.liveSuitCounts ? countSuits(state.hands[seat]) : null,
       hcp: includeHcp ? calculateHcp(hand) : null,
       visible: true,
       revealedByAction,
@@ -1085,7 +1096,7 @@ function buildFactSheets(state: GameState): {
     };
   }
 
-  // 'reveal_action' (Level 8)
+  // 'reveal_action' (Level 9)
   const buildRevealSeat = (seat: Seat): FactSheetEntry => {
     const revealed = state.revealedSeats.includes(seat);
     const visible = revealed || state.phase === 'scored';

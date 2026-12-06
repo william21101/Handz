@@ -16,13 +16,23 @@ import {
 } from '../rules.js';
 import { applyBid, applyChooseStrain } from '../auction.js';
 import { calculateHcp } from '../deck.js';
+import { LEVEL_CONFIGS, getLevelConfig } from '../levels.js';
 import {
   ClientMessageSchema,
   RoomSnapshotSchema,
   SanitizedGameViewSchema,
   SessionScoreSchema,
 } from '../../protocol.js';
-import { SEATS, type Card, type CompletedTrick, type GameState, type TrickPlay } from '../../types.js';
+import {
+  HANDZ_LEVELS,
+  SEATS,
+  type Card,
+  type CompletedTrick,
+  type Contract,
+  type GameState,
+  type Suit,
+  type TrickPlay,
+} from '../../types.js';
 
 describe('rules', () => {
   it('seat helpers work accurately', () => {
@@ -50,6 +60,7 @@ describe('rules', () => {
 
   it('createGame initializes quick and bidding modes correctly across levels', () => {
     const quick = createGame({ mode: 'quick', seed: 42 });
+    expect(quick.level).toBe(4);
     expect(quick.phase).toBe('playing');
     expect(quick.contract).not.toBeNull();
     expect(quick.contract!.declarer).toBe('S');
@@ -57,9 +68,21 @@ describe('rules', () => {
     expect(quick.dummyRevealed).toBe(false);
     expect(calculateHcp(quick.hands.N) + calculateHcp(quick.hands.S)).toBeGreaterThanOrEqual(17);
 
-    const bidding = createGame({ mode: 'bidding', level: 6, dealer: 'E', dealNumber: 4, seed: 42 });
+    const level1Default = createGame({ mode: 'bidding', seed: 42 });
+    expect(level1Default.mode).toBe('bidding');
+    expect(level1Default.level).toBe(1);
+    expect(level1Default.phase).toBe('playing');
+    expect(level1Default.contract).not.toBeNull();
+    expect(level1Default.contract!.declarer).toBe('S');
+    expect(level1Default.currentTurn).toBe('W');
+    expect(level1Default.dummyRevealed).toBe(false);
+    expect(
+      calculateHcp(level1Default.hands.N) + calculateHcp(level1Default.hands.S),
+    ).toBeGreaterThanOrEqual(17);
+
+    const bidding = createGame({ mode: 'bidding', level: 7, dealer: 'E', dealNumber: 4, seed: 42 });
     expect(bidding.phase).toBe('bidding');
-    expect(bidding.level).toBe(6);
+    expect(bidding.level).toBe(7);
     expect(bidding.vulnerability).toBe('both'); // Board 4 = Both
     expect(bidding.contract).toBeNull();
     expect(bidding.currentTurn).toBe('E');
@@ -167,73 +190,226 @@ describe('rules', () => {
     expect(replayed.hands).toEqual(state.initialHands);
   });
 
-  it('enforces Fact Sheet visibility rules strictly across Levels 1, 2, 7, 8, and 9', () => {
-    // Level 1: suit counts visible, HCP null
+  it('enforces Fact Sheet visibility and remainingSuits rules strictly across Levels 1–10', () => {
+    const countHandSuits = (hand: readonly Card[]): Record<Suit, number> => {
+      const counts: Record<Suit, number> = { S: 0, H: 0, D: 0, C: 0 };
+      for (const c of hand) counts[c.suit] += 1;
+      return counts;
+    };
+
+    // Level 1: play-only, open suit counts, live remainingSuits, HCP null
     const l1 = createGame({ mode: 'bidding', level: 1, seed: 11 });
+    expect(l1.phase).toBe('playing');
+    expect(l1.mode).toBe('bidding');
     const v1 = sanitizeViewForSeat(l1, 'S');
     expect(() => SanitizedGameViewSchema.parse(v1)).not.toThrow();
     expect(v1.factSheets).not.toBeNull();
+    expect(v1.legalBids).toEqual([]);
     for (const s of SEATS) {
       expect(v1.factSheets![s].visible).toBe(true);
-      expect(v1.factSheets![s].suits).not.toBeNull();
+      expect(v1.factSheets![s].suits).toEqual(countHandSuits(l1.initialHands[s]));
+      expect(v1.factSheets![s].remainingSuits).toEqual(countHandSuits(l1.hands[s]));
       expect(v1.factSheets![s].hcp).toBeNull();
     }
 
-    // Level 2: suit counts + HCP summing to 40
-    const l2 = createGame({ mode: 'bidding', level: 2, seed: 22 });
+    // Level 2: suits_only bidding, starting suits visible, remainingSuits null, HCP null
+    const l2 = createGame({ mode: 'bidding', level: 2, seed: 12 });
+    expect(l2.phase).toBe('bidding');
     const v2 = sanitizeViewForSeat(l2, 'S');
-    const totalHcp = SEATS.reduce((acc, s) => acc + (v2.factSheets![s].hcp ?? 0), 0);
-    expect(totalHcp).toBe(40);
+    expect(() => SanitizedGameViewSchema.parse(v2)).not.toThrow();
+    expect(v2.factSheets).not.toBeNull();
+    for (const s of SEATS) {
+      expect(v2.factSheets![s].visible).toBe(true);
+      expect(v2.factSheets![s].suits).not.toBeNull();
+      expect(v2.factSheets![s].remainingSuits).toBeNull();
+      expect(v2.factSheets![s].hcp).toBeNull();
+    }
 
-    // Level 7: visible through Trick 1, stripped cleanly once Trick 1 completes
-    let l7 = createGame({ mode: 'bidding', level: 7, dealer: 'S', seed: 77 });
-    l7 = applyBid(l7, 'S', '1NT');
-    l7 = applyBid(l7, 'W', 'P');
-    l7 = applyBid(l7, 'N', 'P');
-    l7 = applyBid(l7, 'E', 'P');
-    expect(sanitizeViewForSeat(l7, 'S').factSheetsFlipped).toBe(false);
-    expect(sanitizeViewForSeat(l7, 'S').factSheets!.E.visible).toBe(true);
+    // Levels 3–7: full_open with suit counts + HCP summing to 40, remainingSuits null
+    for (const lvl of [3, 4, 5, 6, 7] as const) {
+      const st = createGame({ mode: 'bidding', level: lvl, seed: 20 + lvl });
+      const view = sanitizeViewForSeat(st, 'S');
+      expect(() => SanitizedGameViewSchema.parse(view)).not.toThrow();
+      const totalHcp = SEATS.reduce((acc, s) => acc + (view.factSheets![s].hcp ?? 0), 0);
+      expect(totalHcp).toBe(40);
+      for (const s of SEATS) {
+        expect(view.factSheets![s].remainingSuits).toBeNull();
+      }
+    }
+
+    // Level 8 (Memory Flip): visible through Trick 1, stripped cleanly once Trick 1 completes
+    let l8 = createGame({ mode: 'bidding', level: 8, dealer: 'S', seed: 77 });
+    l8 = applyBid(l8, 'S', '1NT');
+    l8 = applyBid(l8, 'W', 'P');
+    l8 = applyBid(l8, 'N', 'P');
+    l8 = applyBid(l8, 'E', 'P');
+    expect(sanitizeViewForSeat(l8, 'S').factSheetsFlipped).toBe(false);
+    expect(sanitizeViewForSeat(l8, 'S').factSheets!.E.visible).toBe(true);
+    expect(sanitizeViewForSeat(l8, 'S').factSheets!.E.remainingSuits).toBeNull();
 
     // Play 3 cards of Trick 1 -> still visible
     for (let i = 0; i < 3; i++) {
-      const ctrl = controllerOf(l7.currentTurn, l7.contract);
-      const legal = getLegalCards(l7.hands[l7.currentTurn], l7.currentTrick);
-      l7 = applyPlayCard(l7, ctrl, legal[0]!);
+      const ctrl = controllerOf(l8.currentTurn, l8.contract);
+      const legal = getLegalCards(l8.hands[l8.currentTurn], l8.currentTrick);
+      l8 = applyPlayCard(l8, ctrl, legal[0]!);
     }
-    expect(sanitizeViewForSeat(l7, 'S').factSheetsFlipped).toBe(false);
-    expect(sanitizeViewForSeat(l7, 'S').factSheets!.E.visible).toBe(true);
+    expect(sanitizeViewForSeat(l8, 'S').factSheetsFlipped).toBe(false);
+    expect(sanitizeViewForSeat(l8, 'S').factSheets!.E.visible).toBe(true);
 
     // 4th card completes Trick 1 -> Fact Sheets flip hidden!
     {
-      const ctrl = controllerOf(l7.currentTurn, l7.contract);
-      const legal = getLegalCards(l7.hands[l7.currentTurn], l7.currentTrick);
-      l7 = applyPlayCard(l7, ctrl, legal[0]!);
+      const ctrl = controllerOf(l8.currentTurn, l8.contract);
+      const legal = getLegalCards(l8.hands[l8.currentTurn], l8.currentTrick);
+      l8 = applyPlayCard(l8, ctrl, legal[0]!);
     }
-    const v7After = sanitizeViewForSeat(l7, 'S');
-    expect(() => SanitizedGameViewSchema.parse(v7After)).not.toThrow();
-    expect(v7After.factSheetsFlipped).toBe(true);
+    const v8After = sanitizeViewForSeat(l8, 'S');
+    expect(() => SanitizedGameViewSchema.parse(v8After)).not.toThrow();
+    expect(v8After.factSheetsFlipped).toBe(true);
     for (const s of SEATS) {
-      expect(v7After.factSheets![s].visible).toBe(false);
-      expect(v7After.factSheets![s].suits).toBeNull();
-      expect(v7After.factSheets![s].hcp).toBeNull();
+      expect(v8After.factSheets![s].visible).toBe(false);
+      expect(v8After.factSheets![s].suits).toBeNull();
+      expect(v8After.factSheets![s].remainingSuits).toBeNull();
+      expect(v8After.factSheets![s].hcp).toBeNull();
     }
 
-    // Level 8: hidden until revealed
-    let l8 = createGame({ mode: 'bidding', level: 8, dealer: 'S', seed: 88 });
-    const v8Init = sanitizeViewForSeat(l8, 'S');
-    expect(v8Init.factSheets!.N.visible).toBe(false);
-    expect(v8Init.factSheets!.S.visible).toBe(false);
-    l8 = applyBid(l8, 'S', 'R');
-    const v8After = sanitizeViewForSeat(l8, 'W');
-    expect(v8After.factSheets!.S.visible).toBe(true);
-    expect(v8After.factSheets!.S.revealedByAction).toBe(true);
-    expect(v8After.factSheets!.N.visible).toBe(false);
+    // Level 9 (Pass, Bid, Reveal): hidden until revealed; both suits & remainingSuits null when hidden
+    let l9 = createGame({ mode: 'bidding', level: 9, dealer: 'S', seed: 88 });
+    const v9Init = sanitizeViewForSeat(l9, 'S');
+    for (const s of SEATS) {
+      expect(v9Init.factSheets![s].visible).toBe(false);
+      expect(v9Init.factSheets![s].suits).toBeNull();
+      expect(v9Init.factSheets![s].remainingSuits).toBeNull();
+      expect(v9Init.factSheets![s].hcp).toBeNull();
+    }
+    l9 = applyBid(l9, 'S', 'R');
+    const v9After = sanitizeViewForSeat(l9, 'W');
+    expect(v9After.factSheets!.S.visible).toBe(true);
+    expect(v9After.factSheets!.S.revealedByAction).toBe(true);
+    expect(v9After.factSheets!.S.suits).not.toBeNull();
+    expect(v9After.factSheets!.S.remainingSuits).toBeNull();
+    expect(v9After.factSheets!.N.visible).toBe(false);
+    expect(v9After.factSheets!.N.suits).toBeNull();
+    expect(v9After.factSheets!.N.remainingSuits).toBeNull();
 
-    // Level 9: no Fact Sheets
-    const l9 = createGame({ mode: 'bidding', level: 9, seed: 99 });
-    const v9 = sanitizeViewForSeat(l9, 'S');
-    expect(() => SanitizedGameViewSchema.parse(v9)).not.toThrow();
-    expect(v9.factSheets).toBeNull();
+    // Level 10: no Fact Sheets
+    const l10 = createGame({ mode: 'bidding', level: 10, seed: 99 });
+    const v10 = sanitizeViewForSeat(l10, 'S');
+    expect(() => SanitizedGameViewSchema.parse(v10)).not.toThrow();
+    expect(v10.factSheets).toBeNull();
+  });
+
+  it('Level 1 decrements remainingSuits on every card play down to 0 while keeping initial suits intact, and supports custom contract + replay', () => {
+    const countHandSuits = (hand: readonly Card[]): Record<Suit, number> => {
+      const counts: Record<Suit, number> = { S: 0, H: 0, D: 0, C: 0 };
+      for (const c of hand) counts[c.suit] += 1;
+      return counts;
+    };
+
+    // 1. Live decrementing across all 52 plays on auto-contract Level 1 deal
+    let state = createGame({ mode: 'bidding', level: 1, seed: 1234 });
+    expect(state.phase).toBe('playing');
+    expect(state.mode).toBe('bidding');
+    expect(state.contract).not.toBeNull();
+    const initialSuitCounts = {
+      N: countHandSuits(state.initialHands.N),
+      E: countHandSuits(state.initialHands.E),
+      S: countHandSuits(state.initialHands.S),
+      W: countHandSuits(state.initialHands.W),
+    };
+
+    let plays = 0;
+    while (state.phase === 'playing') {
+      const activeSeat = state.currentTurn;
+      const ctrl = controllerOf(activeSeat, state.contract);
+      const beforeView = sanitizeViewForSeat(state, 'S');
+      const legal = getLegalCards(state.hands[activeSeat], state.currentTrick);
+      const card = legal[0]!;
+      const prevRemaining = beforeView.factSheets![activeSeat].remainingSuits![card.suit];
+
+      state = applyPlayCard(state, ctrl, card);
+      plays++;
+
+      const afterView = sanitizeViewForSeat(state, 'S');
+      expect(() => SanitizedGameViewSchema.parse(afterView)).not.toThrow();
+      expect(afterView.factSheets![activeSeat].remainingSuits![card.suit]).toBe(
+        prevRemaining - 1,
+      );
+      for (const seat of SEATS) {
+        expect(afterView.factSheets![seat].suits).toEqual(initialSuitCounts[seat]);
+        expect(afterView.factSheets![seat].remainingSuits).toEqual(
+          countHandSuits(state.hands[seat]),
+        );
+        expect(afterView.factSheets![seat].hcp).toBeNull();
+      }
+    }
+
+    expect(plays).toBe(52);
+    expect(state.phase).toBe('scored');
+    const scoredView = sanitizeViewForSeat(state, 'S');
+    for (const seat of SEATS) {
+      expect(scoredView.factSheets![seat].suits).toEqual(initialSuitCounts[seat]);
+      expect(scoredView.factSheets![seat].remainingSuits).toEqual({
+        S: 0,
+        H: 0,
+        D: 0,
+        C: 0,
+      });
+    }
+
+    // 2. Custom contract on Level 1 & replayGame preservation
+    const customContract: Contract = { level: 4, strain: 'H', declarer: 'E' };
+    const customL1 = createGame({
+      mode: 'bidding',
+      level: 1,
+      seed: 4321,
+      hands: state.initialHands,
+      contract: customContract,
+    });
+    expect(customL1.phase).toBe('playing');
+    expect(customL1.mode).toBe('bidding');
+    expect(customL1.contract).toEqual({
+      level: 4,
+      strain: 'H',
+      declarer: 'E',
+      doubled: 'none',
+      vulnerable: false,
+    });
+    expect(customL1.currentTurn).toBe('S'); // nextSeat('E')
+    // Hands sorted with Hearts trump first
+    for (const seat of SEATS) {
+      const firstCard = customL1.hands[seat][0];
+      if (customL1.hands[seat].some((c) => c.suit === 'H')) {
+        expect(firstCard?.suit).toBe('H');
+      }
+    }
+
+    // Play a card then replay -> keeps exact custom contract!
+    const afterOne = applyPlayCard(customL1, 'S', customL1.hands.S[0]!);
+    const replayed = replayGame(afterOne);
+    expect(replayed.phase).toBe('playing');
+    expect(replayed.mode).toBe('bidding');
+    expect(replayed.level).toBe(1);
+    expect(replayed.contract).toEqual(customL1.contract);
+    expect(replayed.currentTurn).toBe('S');
+    expect(replayed.hands).toEqual(customL1.initialHands);
+
+    // 3. Verify 10-level curriculum metadata invariants
+    expect(HANDZ_LEVELS).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(getLevelConfig(1)).toMatchObject({
+      title: 'Trick Play & Live Counts',
+      factSheetMode: 'suits_only',
+      liveSuitCounts: true,
+      prominentSuitCounts: true,
+      auctionKind: 'none',
+      scoringTier: 'level1_flat',
+      showBiddingGuide: false,
+    });
+    for (const lvl of HANDZ_LEVELS) {
+      expect(LEVEL_CONFIGS[lvl].level).toBe(lvl);
+      expect(LEVEL_CONFIGS[lvl].liveSuitCounts).toBe(lvl === 1);
+      expect(LEVEL_CONFIGS[lvl].prominentSuitCounts).toBe(lvl === 1);
+      expect(LEVEL_CONFIGS[lvl].showBiddingGuide).toBe(lvl === 10);
+    }
   });
 
   it('sanitizeViewForSeat strictly isolates hidden hands and passes Zod schema in all phases', () => {
@@ -293,8 +469,8 @@ describe('rules', () => {
   it('masks seed in sanitizeViewForSeat during bidding, choose_strain, and playing, and reveals it at scored', () => {
     const viewers = [...SEATS, null] as const;
 
-    // 1. bidding phase (Level 3 so auction transitions through choose_strain)
-    let state = createGame({ mode: 'bidding', level: 3, dealer: 'S', seed: 987654 });
+    // 1. bidding phase (Level 4 so auction transitions through choose_strain)
+    let state = createGame({ mode: 'bidding', level: 4, dealer: 'S', seed: 987654 });
     expect(state.phase).toBe('bidding');
     for (const viewer of viewers) {
       const view = sanitizeViewForSeat(state, viewer);

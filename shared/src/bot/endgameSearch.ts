@@ -1406,7 +1406,7 @@ export function solveDoubleDummyTricks(
 }
 
 // ============================================================================
-// Auction Constraint Inference (Level 9 Standard American & unrevealed Level 8)
+// Auction Constraint Inference (Level 10 Standard American & unrevealed Level 9)
 // ============================================================================
 
 export interface SeatAuctionConstraint {
@@ -1483,12 +1483,12 @@ function strainOrderIdx(strain: Strain): number {
  * Parses `view.auction` (fair public information) to infer initial-hand
  * `[minHcp, maxHcp]` and suit length ranges for each seat.
  *
- * - Levels 1–7 (`suits_only`, `full_open`, `hide_after_trick_1`): skipped, because
+ * - Levels 1–8 (`suits_only`, `full_open`, `hide_after_trick_1`): skipped, because
  *   Fact Sheets are open during the auction and players bid combined partnership
  *   strength (e.g., 12 HCP opening `3NT` opposite partner's visible 18-HCP sheet).
- * - Level 8 (`reveal_action`): ONLY infers safe single-hand constraints from a
+ * - Level 9 (`reveal_action`): ONLY infers safe single-hand constraints from a
  *   seat's first contract bid placed BEFORE partner revealed (`'R'`).
- * - Level 9 (`none`): full Standard American auction inference.
+ * - Level 10 (`none`): full Standard American auction inference.
  */
 export function inferAuctionConstraints(
   view: SanitizedGameView,
@@ -1532,7 +1532,7 @@ export function inferAuctionConstraints(
       const partnerRevealed = revealedSeats.has(partnerOf(seat));
       const firstContractBid = !actedContractSeats.has(seat);
 
-      // In Level 8, ONLY a seat's first contract bid placed while partner's Fact Sheet
+      // In Level 9, ONLY a seat's first contract bid placed while partner's Fact Sheet
       // was NOT yet revealed reflects a single-hand natural opening or overcall.
       if (firstContractBid && !partnerRevealed) {
         const c = out[seat];
@@ -2261,9 +2261,9 @@ function computeAuctionPenaltyForSeat(
  * strictly respecting:
  * 1. Viewer's hand, revealed dummy hand, played cards, and remaining card counts.
  * 2. Strict known voids (`tracker.voidSeats`) — zero void leakage!
- * 3. Visible Fact Sheet exact remaining suit lengths (Levels 1–8).
- * 4. Visible Fact Sheet exact remaining HCP (Levels 2–8).
- * 5. Auction-inferred HCP and suit length ranges via importance weighting (Levels 8–9).
+ * 3. Visible Fact Sheet exact remaining suit lengths (Levels 1–9).
+ * 4. Visible Fact Sheet exact remaining HCP (Levels 3–9).
+ * 5. Auction-inferred HCP and suit length ranges via importance weighting (Levels 9–10).
  */
 function sampleWeightedBitboardWorlds(
   view: SanitizedGameView,
@@ -2396,7 +2396,7 @@ function sampleWeightedBitboardWorlds(
     }
   }
 
-  // 2. Check visible Fact Sheet remaining HCP (Levels 2–8)
+  // 2. Check visible Fact Sheet remaining HCP (Levels 3–9)
   const rawHcpA = computeRemainingHcpTarget(view, seatA, stats);
   const rawHcpB = computeRemainingHcpTarget(view, seatB, stats);
   let targetHcpA: number | null = null;
@@ -2408,7 +2408,7 @@ function sampleWeightedBitboardWorlds(
     targetHcpA = totalUnseenHcp - rawHcpB;
   }
 
-  // 3. Auction constraints (Levels 8–9; Fact-Sheet auctions in Levels 1–7 are skipped)
+  // 3. Auction constraints (Levels 9–10; Fact-Sheet auctions in Levels 1–8 are skipped)
   const auctionConstraints = inferAuctionConstraints(view);
   const auctionBoundsA = buildRemainingAuctionBounds(
     auctionConstraints[seatA],
@@ -2574,7 +2574,7 @@ function sampleWeightedBitboardWorlds(
       }
     }
 
-    // Level 1 (suits only, no HCP) or fallback if HCP DP wasn't run
+    // Levels 1–2 (suits only, no HCP) or fallback if HCP DP wasn't run
     if (byKey.size === 0) {
       const workSuits: [Card[], Card[], Card[], Card[]] = [
         [...unseenBySuit[0]],

@@ -143,8 +143,8 @@ export function evaluateCombinedFit(
 
 /**
  * Selects the optimal partnership strain considering the active Handz scoring tier.
- * - Levels 1–2: all strains score 30/trick and game is level 4+, so pick longest 8+ fit.
- * - Levels 3–9: prioritize 8+ Major fits over 8–9 card minor fits, and prefer 3NT over
+ * - Levels 1–3 (`level1_flat`, `level2_game`): all strains score 30/trick and game is level 4+, so pick longest 8+ fit.
+ * - Levels 4–10 (`level3_strains_slams`, `full_bridge`): prioritize 8+ Major fits over 8–9 card minor fits, and prefer 3NT over
  *   an 8-card (or balanced game-zone 9-card) minor fit on balanced 25+ HCP hands.
  */
 export function selectBestStrain(
@@ -155,7 +155,11 @@ export function selectBestStrain(
   ownHand?: readonly Card[],
   partnerHcp?: number,
 ): { strain: Strain; fitLength: number } {
-  if (handzLevel <= 2) {
+  const config = getLevelConfig(handzLevel);
+  if (
+    config.scoringTier === 'level1_flat' ||
+    config.scoringTier === 'level2_game'
+  ) {
     return evaluateCombinedFit(own, partner);
   }
 
@@ -258,7 +262,13 @@ function calculateDistributionalBonus(
 }
 
 function gameLevelForStrain(strain: Strain, level: HandzLevel): BidLevel {
-  if (level <= 2) return 4;
+  const config = getLevelConfig(level);
+  if (
+    config.scoringTier === 'level1_flat' ||
+    config.scoringTier === 'level2_game'
+  ) {
+    return 4;
+  }
   if (strain === 'NT') return 3;
   if (strain === 'S' || strain === 'H') return 4;
   return 5;
@@ -290,7 +300,11 @@ function targetLevelForStrength(
   strain: Strain,
   handzLevel: HandzLevel,
 ): number {
-  if (handzLevel === 2) {
+  const config = getLevelConfig(handzLevel);
+  if (
+    config.scoringTier === 'level1_flat' ||
+    config.scoringTier === 'level2_game'
+  ) {
     if (strain !== 'NT' && effectivePts >= 25) return 4;
     if (strain === 'NT' && effectivePts >= 27) return 4;
     if (effectivePts >= 23) return 3;
@@ -387,7 +401,7 @@ function chooseBidLevel1(view: SanitizedGameView): BidCall {
 }
 
 /**
- * Sanity-checks Ace coverage before bidding slams (Levels 3–8) using fair-information
+ * Sanity-checks Ace coverage before bidding slams (Levels 4–9) using fair-information
  * own Aces + partner's visible HCP. Prevents jumping to 6-level off two Aces or
  * 7-level without likely coverage of all 4 Aces.
  */
@@ -436,7 +450,7 @@ function chooseBidWithKnownPartner(
     partnerHcp,
   );
   const distBonus =
-    view.level >= 4
+    config.auctionKind === 'level_strain'
       ? calculateDistributionalBonus(ownCounts, partnerSuits, bestStrain, fitLength)
       : fitLength >= 9
         ? fitLength - 8
@@ -448,15 +462,17 @@ function chooseBidWithKnownPartner(
     view.level,
   );
   const gameLvl = gameLevelForStrain(bestStrain, view.level);
-  const targetLevel =
-    view.level >= 3
-      ? applySlamAceCheck(
-          rawTargetLevel,
-          gameLvl,
-          countAces(view.yourHand),
-          partnerHcp,
-        )
-      : rawTargetLevel;
+  const hasSlams =
+    config.scoringTier === 'level3_strains_slams' ||
+    config.scoringTier === 'full_bridge';
+  const targetLevel = hasSlams
+    ? applySlamAceCheck(
+        rawTargetLevel,
+        gameLvl,
+        countAces(view.yourHand),
+        partnerHcp,
+      )
+    : rawTargetLevel;
 
   const highest = view.highestBid;
   const mySide = partnershipOf(seat);
@@ -503,7 +519,7 @@ function chooseBidWithKnownPartner(
     return 'P';
   }
 
-  // Levels 4–8 (partner sheet known): level + strain + vul-aware X/XX
+  // Levels 5–9 (partner sheet known): level + strain + vul-aware X/XX
   if (highest && !partnerWinning) {
     if (view.legalBids.includes('X') && highest.strain) {
       const oppSeats: Seat[] = mySide === 'NS' ? ['E', 'W'] : ['N', 'S'];
@@ -533,7 +549,7 @@ function chooseBidWithKnownPartner(
         }
       }
 
-      // Trump-stack Penalty Double in Levels 5–8: 4+ trumps with >= 5 HCP in opp's trump suit at 2+ level
+      // Trump-stack Penalty Double in Levels 6–9: 4+ trumps with >= 5 HCP in opp's trump suit at 2+ level
       if (
         highest.strain !== 'NT' &&
         highest.level >= 2 &&
@@ -3377,10 +3393,16 @@ export function chooseSmartBid(view: SanitizedGameView): BidCall {
   const seat = view.currentTurn;
   const partner = partnerOf(seat);
   const partnerSheet = view.factSheets?.[partner];
+  const config = getLevelConfig(view.level);
 
-  if (view.level === 1) {
+  if (config.auctionKind === 'none') {
+    return 'P';
+  } else if (config.factSheetMode === 'suits_only') {
     chosen = chooseBidLevel1(view);
-  } else if (view.level >= 2 && view.level <= 7) {
+  } else if (
+    config.factSheetMode === 'full_open' ||
+    config.factSheetMode === 'hide_after_trick_1'
+  ) {
     if (partnerSheet?.visible && partnerSheet.suits && partnerSheet.hcp != null) {
       chosen = chooseBidWithKnownPartner(
         view,
@@ -3390,7 +3412,7 @@ export function chooseSmartBid(view: SanitizedGameView): BidCall {
     } else {
       chosen = 'P';
     }
-  } else if (view.level === 8) {
+  } else if (config.factSheetMode === 'reveal_action') {
     chosen = chooseBidLevel8(view);
   } else {
     chosen = chooseBidLevel9(view);

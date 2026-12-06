@@ -99,7 +99,7 @@ function makeBaseView(
     ewTricks: 0,
     score: null,
     mode: 'bidding',
-    level: 4,
+    level: 5,
     vulnerability: 'none',
     phase: 'playing',
     dealer: 'S',
@@ -150,7 +150,7 @@ describe('FactSheetPill', () => {
 });
 
 describe('BiddingDock across Handz Levels', () => {
-  it('renders Level 1–3 level-only buttons and Level 4–9 strain bidding box with X/XX, Reveal, and Guide', () => {
+  it('renders Level 2–4 level-only buttons and Level 5–10 strain bidding box with X/XX, Reveal, and Guide', () => {
     const onMakeBid = vi.fn();
     const { rerender } = render(
       <BiddingDock
@@ -161,7 +161,7 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={['P', '1', '2', '3', '4', '5', '6', '7']}
         canAct
         seats={SEATS_FIXTURE}
-        level={1}
+        level={2}
         onMakeBid={onMakeBid}
       />,
     );
@@ -169,7 +169,7 @@ describe('BiddingDock across Handz Levels', () => {
     fireEvent.click(screen.getByRole('button', { name: /Bid level 2/i }));
     expect(onMakeBid).toHaveBeenCalledWith('2');
 
-    // Level 5: Strain bidding box + Double button
+    // Level 6: Strain bidding box + Double button
     rerender(
       <BiddingDock
         auction={[{ seat: 'W', bid: '2S' }]}
@@ -179,7 +179,7 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={['P', 'X', '2NT', '3C', '3D', '3H', '3S', '3NT']}
         canAct
         seats={SEATS_FIXTURE}
-        level={5}
+        level={6}
         onMakeBid={onMakeBid}
       />,
     );
@@ -187,7 +187,7 @@ describe('BiddingDock across Handz Levels', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Double (X)' }));
     expect(onMakeBid).toHaveBeenCalledWith('X');
 
-    // Level 8: Reveal button
+    // Level 9: Reveal button
     rerender(
       <BiddingDock
         auction={[]}
@@ -197,14 +197,14 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={['P', 'R', '1C', '1D', '1H', '1S', '1NT']}
         canAct
         seats={SEATS_FIXTURE}
-        level={8}
+        level={9}
         onMakeBid={onMakeBid}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Reveal' }));
     expect(onMakeBid).toHaveBeenCalledWith('R');
 
-    // Level 9: Collapsible Bidding Guide
+    // Level 10: Collapsible Bidding Guide
     rerender(
       <BiddingDock
         auction={[]}
@@ -214,7 +214,7 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={['P', '1C', '1D', '1H', '1S', '1NT']}
         canAct
         seats={SEATS_FIXTURE}
-        level={9}
+        level={10}
         onMakeBid={onMakeBid}
       />,
     );
@@ -239,7 +239,7 @@ describe('BiddingDock across Handz Levels', () => {
         ]}
         canAct
         seats={SEATS_FIXTURE}
-        level={4}
+        level={5}
         onMakeBid={onMakeBid}
       />,
     );
@@ -258,7 +258,7 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={[]}
         canAct={false}
         seats={SEATS_FIXTURE}
-        level={4}
+        level={5}
         onMakeBid={onMakeBid}
       />,
     );
@@ -285,7 +285,7 @@ describe('BiddingDock across Handz Levels', () => {
         ]}
         canAct={true}
         seats={SEATS_FIXTURE}
-        level={4}
+        level={5}
         onMakeBid={onMakeBid}
       />,
     );
@@ -313,7 +313,7 @@ describe('BiddingDock across Handz Levels', () => {
         legalBids={[]}
         canAct={false}
         seats={SEATS_FIXTURE}
-        level={4}
+        level={5}
         onMakeBid={onMakeBid}
       />,
     );
@@ -337,7 +337,7 @@ describe('BiddingDock across Handz Levels', () => {
         ]}
         canAct={true}
         seats={SEATS_FIXTURE}
-        level={4}
+        level={5}
         onMakeBid={onMakeBid}
       />,
     );
@@ -809,7 +809,7 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
       dealNumber: 1,
       seed: 100,
       mode: 'bidding',
-      level: 4,
+      level: 5,
       dealer: 'S',
       auction: [{ seat: 'S', bid: '1S' }, { seat: 'W', bid: 'P' }, { seat: 'N', bid: 'P' }, { seat: 'E', bid: 'P' }],
       score: {
@@ -1589,7 +1589,7 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
       code: 'K7MX9P',
       visibility: 'private',
       mode: 'bidding',
-      level: 4,
+      level: 5,
       status: 'waiting',
       hostId: 'p1',
       seatsLocked: false,
@@ -1724,5 +1724,100 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     expect(rightDummy.querySelector('[data-card="H-14"]')).toBeTruthy();
     expect(rightDummy.querySelector('[data-card="D-7"]')).toBeTruthy();
     expect(screen.queryByTestId('side-dummy-panel-left')).toBeNull();
+  });
+
+  it('renders Level 1 live vertical side counters and Level 2 static horizontal pills, plus Solo-only Help Advice vs Multiplayer Rules-only', () => {
+    const level1View = makeBaseView({
+      level: 1,
+      mode: 'bidding',
+      phase: 'playing',
+      factSheets: {
+        N: {
+          suits: { S: 4, H: 3, D: 3, C: 3 },
+          remainingSuits: { S: 3, H: 2, D: 2, C: 1 },
+          hcp: null,
+          visible: true,
+          revealedByAction: false,
+        },
+        E: {
+          suits: { S: 3, H: 4, D: 3, C: 3 },
+          remainingSuits: { S: 2, H: 0, D: 3, C: 3 },
+          hcp: null,
+          visible: true,
+          revealedByAction: false,
+        },
+        S: {
+          suits: { S: 4, H: 3, D: 3, C: 3 },
+          remainingSuits: { S: 2, H: 2, D: 2, C: 2 },
+          hcp: null,
+          visible: true,
+          revealedByAction: false,
+        },
+        W: {
+          suits: { S: 2, H: 3, D: 4, C: 4 },
+          remainingSuits: { S: 1, H: 2, D: 3, C: 2 },
+          hcp: null,
+          visible: true,
+          revealedByAction: false,
+        },
+      },
+    });
+
+    const { rerender } = render(
+      <GameTable
+        view={level1View}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+      />,
+    );
+
+    const openSheets = screen.getAllByTestId('fact-sheet-open');
+    const verticalSheets = openSheets.filter(
+      (el) => el.getAttribute('data-orientation') === 'vertical',
+    );
+    expect(verticalSheets).toHaveLength(2);
+    expect(
+      openSheets.every((el) => el.getAttribute('data-live-counts') === 'true'),
+    ).toBe(true);
+    // East has 0 remaining Hearts -> void marker rendered
+    expect(document.querySelector('[data-suit-void="H"]')).toBeTruthy();
+
+    // Press H in Solo mode -> opens HelpOverlay with both Advice (Light Green) & Rules (Dark Green)
+    fireEvent.keyDown(window, { key: 'h' });
+    expect(screen.getByTestId('help-overlay')).toBeTruthy();
+    expect(screen.getByTestId('help-advice-tab')).toBeTruthy();
+    expect(screen.getByTestId('help-rules-tab')).toBeTruthy();
+
+    // Switch to Level 2 (static starting counts) + Multiplayer (showChat=true) -> horizontal pills & NO Advice tab
+    rerender(
+      <GameTable
+        view={{
+          ...level1View,
+          level: 2,
+          factSheets: {
+            N: { suits: { S: 4, H: 3, D: 3, C: 3 }, remainingSuits: null, hcp: null, visible: true, revealedByAction: false },
+            E: { suits: { S: 3, H: 4, D: 3, C: 3 }, remainingSuits: null, hcp: null, visible: true, revealedByAction: false },
+            S: { suits: { S: 4, H: 3, D: 3, C: 3 }, remainingSuits: null, hcp: null, visible: true, revealedByAction: false },
+            W: { suits: { S: 2, H: 3, D: 4, C: 4 }, remainingSuits: null, hcp: null, visible: true, revealedByAction: false },
+          },
+        }}
+        seats={SEATS_FIXTURE}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        showChat={true}
+      />,
+    );
+
+    const lvl2Sheets = screen.getAllByTestId('fact-sheet-open');
+    expect(
+      lvl2Sheets.every((el) => el.getAttribute('data-orientation') === 'horizontal'),
+    ).toBe(true);
+    expect(
+      lvl2Sheets.every((el) => el.getAttribute('data-live-counts') === 'false'),
+    ).toBe(true);
+    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(document.querySelector('[data-help-kind="advice"]')).toBeNull();
+    expect(document.querySelector('[data-help-kind="rule"]')).toBeTruthy();
   });
 });

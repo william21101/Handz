@@ -4,7 +4,7 @@ export type Suit = (typeof SUITS)[number];
 export const STRAINS = ['S', 'H', 'D', 'C', 'NT'] as const;
 export type Strain = (typeof STRAINS)[number];
 
-/** Strains ordered from lowest to highest for Level 4–9 bidding */
+/** Strains ordered from lowest to highest for Level 5–10 bidding */
 export const BID_STRAIN_ORDER = ['C', 'D', 'H', 'S', 'NT'] as const;
 export type BidStrain = (typeof BID_STRAIN_ORDER)[number];
 
@@ -32,7 +32,7 @@ export type Seat = (typeof SEATS)[number];
 
 export type Partnership = 'NS' | 'EW';
 
-export const HANDZ_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+export const HANDZ_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 export type HandzLevel = (typeof HANDZ_LEVELS)[number];
 
 export type FactSheetMode =
@@ -42,7 +42,7 @@ export type FactSheetMode =
   | 'reveal_action'
   | 'none';
 
-export type AuctionKind = 'level_only' | 'level_strain';
+export type AuctionKind = 'none' | 'level_only' | 'level_strain';
 
 export type DeclarerRule = 'final_bidder' | 'first_strain_bidder';
 
@@ -57,11 +57,14 @@ export interface LevelConfig {
   title: string;
   tagline: string;
   factSheetMode: FactSheetMode;
+  liveSuitCounts: boolean;
+  prominentSuitCounts: boolean;
   auctionKind: AuctionKind;
   allowDoubleRedouble: boolean;
   hasVulnerability: boolean;
   declarerRule: DeclarerRule;
   scoringTier: ScoringTier;
+  showBiddingGuide: boolean;
 }
 
 export const VULNERABILITIES = ['none', 'NS', 'EW', 'both'] as const;
@@ -127,6 +130,7 @@ export interface Contract {
 
 export interface FactSheetEntry {
   suits: Record<Suit, number> | null;
+  remainingSuits?: Record<Suit, number> | null;
   hcp: number | null;
   visible: boolean;
   revealedByAction: boolean;
@@ -208,9 +212,9 @@ export interface SanitizedGameView {
   /** Full 13-card initial hands for all 4 seats; populated only when phase === 'scored'. */
   allHands: Record<Seat, Card[]> | null;
   cardCounts: Record<Seat, number>;
-  /** Fair-information Fact Sheets per seat (null in Level 9 or Quick Play without sheets). */
+  /** Fair-information Fact Sheets per seat (null in Level 10 or Quick Play without sheets). */
   factSheets: Record<Seat, FactSheetEntry> | null;
-  /** True in Level 7 once Trick 1 completes and fact sheets have been flipped hidden. */
+  /** True in Level 8 once Trick 1 completes and fact sheets have been flipped hidden. */
   factSheetsFlipped: boolean;
   legalCards: Card[];
   legalBids: BidCall[];

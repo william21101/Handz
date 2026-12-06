@@ -45,6 +45,7 @@ export const HandzLevelSchema: z.ZodType<HandzLevel> = z.union([
   z.literal(7),
   z.literal(8),
   z.literal(9),
+  z.literal(10),
 ]);
 
 export const RankSchema: z.ZodType<Rank> = z.union([
@@ -111,6 +112,7 @@ export const SuitCountsSchema = z.object({
 
 export const FactSheetEntrySchema = z.object({
   suits: SuitCountsSchema.nullable(),
+  remainingSuits: SuitCountsSchema.nullable().optional(),
   hcp: z.number().int().min(0).max(37).nullable(),
   visible: z.boolean(),
   revealedByAction: z.boolean(),

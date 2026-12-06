@@ -385,14 +385,17 @@ export function RoomLobbyPage({
                 className="mt-0.5 text-[11px] font-medium text-[var(--hz-text-secondary)]"
               >
                 {room.mode === 'bidding'
-                  ? `Bidding · Lvl ${room.level}`
+                  ? LEVEL_CONFIGS[room.level].auctionKind === 'none'
+                    ? `Lvl ${room.level} · ${LEVEL_CONFIGS[room.level].title}`
+                    : `Bidding · Lvl ${room.level}`
                   : 'Quick Play'}
               </span>
-              {room.mode === 'bidding' && (
-                <span className="mt-0.5 text-[10px] text-[var(--hz-text-muted)]">
-                  {LEVEL_CONFIGS[room.level].title}
-                </span>
-              )}
+              {room.mode === 'bidding' &&
+                LEVEL_CONFIGS[room.level].auctionKind !== 'none' && (
+                  <span className="mt-0.5 text-[10px] text-[var(--hz-text-muted)]">
+                    {LEVEL_CONFIGS[room.level].title}
+                  </span>
+                )}
             </div>
 
             <div className="sm:col-start-3 sm:row-start-2">

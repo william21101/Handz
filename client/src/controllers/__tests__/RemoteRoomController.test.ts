@@ -69,7 +69,7 @@ function makeRoomSnapshot(code: string): RoomSnapshot {
     code,
     visibility: 'private',
     mode: 'quick',
-    level: 3,
+    level: 4,
     status: 'playing',
     hostId: 'player-1',
     seatsLocked: false,
@@ -162,7 +162,7 @@ function makeGameView(
     ewTricks: 0,
     score: null,
     mode: 'quick',
-    level: 3,
+    level: 4,
     vulnerability: 'none',
     phase: 'playing',
     dealer: 'N',
@@ -1249,6 +1249,83 @@ describe('RemoteRoomController terminal join errors', () => {
     });
     return createPromise.then((code) => {
       expect(code).toBe('NEW001');
+    });
+  });
+
+  it('supports Levels 1–10 in useAppStore, createRoom, and Level 1 live remainingSuits GAME_VIEW', async () => {
+    // Store accepts 1..10 and falls back to 1 for out-of-range values
+    useAppStore.getState().setLastLevel(10);
+    expect(useAppStore.getState().lastLevel).toBe(10);
+    useAppStore.getState().setLastLevel(11 as unknown as 10);
+    expect(useAppStore.getState().lastLevel).toBe(1);
+
+    const ctrl = createController();
+    const createPromise = ctrl.createRoom('Alice', 'bidding', 'public', 10);
+    const ws = FakeWebSocket.instances[0]!;
+    ws.simulateOpen();
+    expect(JSON.parse(ws.sent[0]!)).toEqual({
+      type: 'CREATE_ROOM',
+      nickname: 'Alice',
+      mode: 'bidding',
+      visibility: 'public',
+      level: 10,
+    });
+    ws.simulateMessage({
+      type: 'SESSION_READY',
+      playerId: 'player-1',
+      sessionToken: 'lvl10-token-1234',
+      roomCode: 'LVL010',
+    });
+    const code = await createPromise;
+    expect(code).toBe('LVL010');
+
+    // Receiving a Level 1 GAME_VIEW with live remainingSuits preserves remainingSuits cleanly
+    ws.simulateMessage({
+      type: 'GAME_VIEW',
+      view: makeGameView({
+        mode: 'bidding',
+        level: 1,
+        phase: 'playing',
+        factSheets: {
+          N: {
+            suits: { S: 4, H: 3, D: 3, C: 3 },
+            remainingSuits: { S: 3, H: 3, D: 3, C: 3 },
+            hcp: null,
+            visible: true,
+            revealedByAction: false,
+          },
+          E: {
+            suits: { S: 3, H: 4, D: 3, C: 3 },
+            remainingSuits: { S: 2, H: 4, D: 3, C: 3 },
+            hcp: null,
+            visible: true,
+            revealedByAction: false,
+          },
+          S: {
+            suits: { S: 4, H: 3, D: 4, C: 2 },
+            remainingSuits: { S: 3, H: 3, D: 4, C: 2 },
+            hcp: null,
+            visible: true,
+            revealedByAction: false,
+          },
+          W: {
+            suits: { S: 2, H: 3, D: 3, C: 5 },
+            remainingSuits: { S: 1, H: 3, D: 3, C: 5 },
+            hcp: null,
+            visible: true,
+            revealedByAction: false,
+          },
+        },
+      }),
+    });
+
+    const snap = ctrl.getSnapshot();
+    expect(snap.view?.level).toBe(1);
+    expect(snap.view?.factSheets?.W.remainingSuits).toEqual({
+      S: 1,
+      H: 3,
+      D: 3,
+      C: 5,
     });
   });
 });

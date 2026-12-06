@@ -67,7 +67,7 @@ function normalizeHandzLevel(
     typeof value === 'number' &&
     Number.isInteger(value) &&
     value >= 1 &&
-    value <= 9
+    value <= 10
   ) {
     return value as HandzLevel;
   }

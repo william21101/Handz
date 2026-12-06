@@ -215,7 +215,7 @@ function makeEndgameView(
     ewTricks: 3,
     score: null,
     mode: 'bidding',
-    level: 9,
+    level: 10,
     vulnerability: 'none',
     phase: 'playing',
     dealer: 'S',
@@ -679,7 +679,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     expect(overtrickPlay).toEqual(c('H', 12)); // Overtrick finesse H-Q (+666 > +660)!
   });
 
-  it('respects Fact Sheet remaining HCP (Levels 2–8) to pinpoint unseen honors and choose the winning play', () => {
+  it('respects Fact Sheet remaining HCP (Levels 3–9) to pinpoint unseen honors and choose the winning play', () => {
     // 2 tricks left (Trick 12, completedTricksCount = 11), 3NT by South.
     // Current trick: N led H-2, E played H-3 -> South (3rd seat) holds H-A, H-Q!
     // Remaining cards:
@@ -807,7 +807,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     // Fact Sheet HCP breaks the symmetry 100% cleanly!
     const makeSymView = (eRemHcp: number) =>
       makeEndgameView({
-        level: 8, // Level 8: even with ONLY East's Fact Sheet revealed!
+        level: 9, // Level 9: even with ONLY East's Fact Sheet revealed!
         completedTricksCount: 11,
         completedTricks: completedTricks2,
         currentTrick,
@@ -856,7 +856,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     expect(chooseEndgameCard(viewE0, tE0, c('H', 12))).toEqual(c('H', 14));
   });
 
-  it('infers accurate Level 8–9 auction constraints and weights sampled worlds to match bidding', () => {
+  it('infers accurate Level 9–10 auction constraints and weights sampled worlds to match bidding', () => {
     // 1. Direct unit checks on inferAuctionConstraints
     const auction1NT: BidEntry[] = [
       { seat: 'W', bid: 'P' },
@@ -865,7 +865,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       { seat: 'S', bid: 'P' },
     ];
     const c1 = inferAuctionConstraints(
-      makeEndgameView({ level: 9, auction: auction1NT }),
+      makeEndgameView({ level: 10, auction: auction1NT }),
     );
     expect(c1.W.maxHcp).toBeLessThanOrEqual(11);
     expect(c1.N.minHcp).toBe(15);
@@ -880,7 +880,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       { seat: 'E', bid: '1S' },
     ];
     const c2 = inferAuctionConstraints(
-      makeEndgameView({ level: 9, auction: auctionTakeout }),
+      makeEndgameView({ level: 10, auction: auctionTakeout }),
     );
     expect(c2.S.minHcp).toBe(12);
     expect(c2.S.minSuitLen.C).toBe(3);
@@ -898,7 +898,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       { seat: 'N', bid: '2NT' },
     ];
     const c3 = inferAuctionConstraints(
-      makeEndgameView({ level: 9, auction: auction2C }),
+      makeEndgameView({ level: 10, auction: auction2C }),
     );
     expect(c3.N.minHcp).toBeGreaterThanOrEqual(22);
     expect(c3.N.minSuitLen.C).toBe(0); // 2C is artificial!
@@ -912,13 +912,13 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       { seat: 'S', bid: '2H' },
     ];
     const c4 = inferAuctionConstraints(
-      makeEndgameView({ level: 9, auction: auctionStayman }),
+      makeEndgameView({ level: 10, auction: auctionStayman }),
     );
     expect(c4.N.minHcp).toBe(8);
     expect(c4.N.minSuitLen.C).toBe(0); // Stayman is NOT clubs!
     expect(c4.S.minSuitLen.H).toBe(4);
 
-    // 2. End-to-end Level 9 auction-guided finesse:
+    // 2. End-to-end Level 10 auction-guided finesse:
     // East opened 1NT (15-17 HCP), West passed (<= 11 HCP).
     // East has already played 12 HCP (e.g. S-A, D-A, C-A = 12 HCP);
     // West has already played 0 HCP (all spot cards).
@@ -955,7 +955,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     );
 
     const auctionView = makeEndgameView({
-      level: 9,
+      level: 10,
       auction: [
         { seat: 'W', bid: 'P' },
         { seat: 'N', bid: 'P' },
@@ -975,7 +975,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       dummyHand: nHand,
       legalCards: sHand,
       cardCounts: { N: 1, E: 1, S: 2, W: 2 },
-      factSheets: null, // Level 9: NO Fact Sheets!
+      factSheets: null, // Level 10: NO Fact Sheets!
     });
 
     const tracker = buildCardTracker(auctionView);
@@ -992,24 +992,24 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     );
   });
 
-  it('does NOT parse Level 4–7 Fact-Sheet auctions (e.g. L7 E:P S:3NT with S=12 HCP, N=18 HCP) as Level 9 Standard American, and gates Level 8 to pre-reveal bids only', () => {
-    // 1. Level 7 Memory Flip: S (12 HCP) opens 3NT opposite N's visible 18-HCP Fact Sheet;
+  it('does NOT parse Level 5–8 Fact-Sheet auctions (e.g. L8 E:P S:3NT with S=12 HCP, N=18 HCP) as Level 10 Standard American, and gates Level 9 to pre-reveal bids only', () => {
+    // 1. Level 8 Memory Flip: S (12 HCP) opens 3NT opposite N's visible 18-HCP Fact Sheet;
     //    sheets flip hidden after Trick 1. S must NOT be constrained to 25–27 HCP!
-    const l7Auction: BidEntry[] = [
+    const l8Auction: BidEntry[] = [
       { seat: 'E', bid: 'P' },
       { seat: 'S', bid: '3NT' },
       { seat: 'W', bid: 'P' },
       { seat: 'N', bid: 'P' },
       { seat: 'E', bid: 'P' },
     ];
-    for (const lvl of [4, 5, 6, 7] as const) {
+    for (const lvl of [5, 6, 7, 8] as const) {
       const constraints = inferAuctionConstraints(
         makeEndgameView({
           level: lvl,
-          auction: l7Auction,
-          factSheetsFlipped: lvl === 7,
+          auction: l8Auction,
+          factSheetsFlipped: lvl === 8,
           factSheets:
-            lvl === 7
+            lvl === 8
               ? {
                   N: { suits: null, hcp: null, visible: false, revealedByAction: false },
                   E: { suits: null, hcp: null, visible: false, revealedByAction: false },
@@ -1026,12 +1026,12 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
       }
     }
 
-    // 2. Real Level 7 deal repro (seed 777247, dealer E, dealNumber 14):
+    // 2. Real Level 8 deal repro (seed 777247, dealer E, dealNumber 14):
     //    Play through Trick 7 with baselineBot; at Trick 8 (sheets flipped hidden),
     //    verify S is not falsely constrained to 25–27 HCP and sampled worlds match true remaining HCP!
     let state = createGame({
       mode: 'bidding',
-      level: 7,
+      level: 8,
       dealer: 'E',
       dealNumber: 14,
       seed: 777247,
@@ -1060,10 +1060,10 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
 
     const viewW = sanitizeViewForSeat(state, 'W');
     expect(viewW.factSheetsFlipped).toBe(true);
-    const l7Constraints = inferAuctionConstraints(viewW);
-    expect(l7Constraints.S.hasInfo).toBe(false);
-    expect(l7Constraints.S.minHcp).toBe(0);
-    expect(l7Constraints.S.maxHcp).toBe(40);
+    const l8Constraints = inferAuctionConstraints(viewW);
+    expect(l8Constraints.S.hasInfo).toBe(false);
+    expect(l8Constraints.S.minHcp).toBe(0);
+    expect(l8Constraints.S.maxHcp).toBe(40);
 
     const trueSouthRemHcp = calculateHcp(state.hands.S);
     const trackerW = buildCardTracker(viewW);
@@ -1074,11 +1074,11 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     expect(Math.min(...hcpValues)).toBeLessThanOrEqual(trueSouthRemHcp);
     expect(Math.max(...hcpValues)).toBeGreaterThanOrEqual(trueSouthRemHcp);
 
-    // 3. Level 8 (`reveal_action`):
+    // 3. Level 9 (`reveal_action`):
     //    - Post-reveal Fact-Sheet bids (N:R E:P S:3NT) must NOT constrain S to 25–27 HCP.
-    const l8PostReveal = inferAuctionConstraints(
+    const l9PostReveal = inferAuctionConstraints(
       makeEndgameView({
-        level: 8,
+        level: 9,
         auction: [
           { seat: 'N', bid: 'R' },
           { seat: 'E', bid: 'P' },
@@ -1089,14 +1089,14 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
         ],
       }),
     );
-    expect(l8PostReveal.S.hasInfo).toBe(false);
-    expect(l8PostReveal.E.hasInfo).toBe(false);
+    expect(l9PostReveal.S.hasInfo).toBe(false);
+    expect(l9PostReveal.E.hasInfo).toBe(false);
 
     //    - Pre-reveal natural opening (S:1S before N:R) IS inferred safely,
     //      while later post-reveal bid (S:4S) and passes are not misread.
-    const l8PreReveal = inferAuctionConstraints(
+    const l9PreReveal = inferAuctionConstraints(
       makeEndgameView({
-        level: 8,
+        level: 9,
         auction: [
           { seat: 'E', bid: 'P' },
           { seat: 'S', bid: '1S' },
@@ -1110,11 +1110,11 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
         ],
       }),
     );
-    expect(l8PreReveal.S.hasInfo).toBe(true);
-    expect(l8PreReveal.S.minHcp).toBe(12);
-    expect(l8PreReveal.S.maxHcp).toBe(21);
-    expect(l8PreReveal.S.minSuitLen.S).toBe(5);
-    expect(l8PreReveal.E.hasInfo).toBe(false);
+    expect(l9PreReveal.S.hasInfo).toBe(true);
+    expect(l9PreReveal.S.minHcp).toBe(12);
+    expect(l9PreReveal.S.maxHcp).toBe(21);
+    expect(l9PreReveal.S.minSuitLen.S).toBe(5);
+    expect(l9PreReveal.E.hasInfo).toBe(false);
   });
 
   it('strictly enforces known voids with ZERO void leakage across constrained scenarios', () => {
@@ -1263,7 +1263,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     expect(tricks).toBe(5);
   });
 
-  it('meets tight UX latency guardrails across 30 full Level 9 deals (Tricks 1–7 < 0.25ms avg, Trick 10 < 1.5ms avg, Tricks 8–13 < 2.5ms avg, p95 < 10ms & p99 < 25ms)', () => {
+  it('meets tight UX latency guardrails across 30 full Level 10 deals (Tricks 1–7 < 0.25ms avg, Trick 10 < 1.5ms avg, Tricks 8–13 < 2.5ms avg, p95 < 10ms & p99 < 25ms)', () => {
     const trickTotals = new Float64Array(13);
     const trickCounts = new Int32Array(13);
     const lateSamples: number[] = [];
@@ -1272,7 +1272,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     for (let w = 0; w < 2; w++) {
       let state = createGame({
         mode: 'bidding',
-        level: 9,
+        level: 10,
         dealNumber: w + 1,
         seed: 5000 + w * 13,
       });
@@ -1292,7 +1292,7 @@ describe('endgameSearch — bitboard DDS, contract scoring & constrained samplin
     for (let d = 0; d < 30; d++) {
       let state = createGame({
         mode: 'bidding',
-        level: 9,
+        level: 10,
         dealNumber: d + 1,
         seed: 7000 + d * 29,
       });

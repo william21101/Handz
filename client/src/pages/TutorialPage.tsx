@@ -99,6 +99,7 @@ export function TutorialPage() {
       onChooseStrain={handleChooseStrain}
       onPlayCard={handlePlayCard}
       onExit={() => navigate('/')}
+      showHelp={false}
       highlightedCards={
         status === 'prompt' || status === 'hint'
           ? (step.expected.highlightedCards ?? [])

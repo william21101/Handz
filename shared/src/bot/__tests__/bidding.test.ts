@@ -62,7 +62,7 @@ function makeBiddingView(
   seat: Seat,
   hand: Card[],
   auction: BidEntry[],
-  level: HandzLevel = 9,
+  level: HandzLevel = 10,
   overrides: Partial<SanitizedGameView> = {},
 ): SanitizedGameView {
   const highest = getHighestBid(auction);
@@ -103,7 +103,7 @@ function makeBiddingView(
   };
 }
 
-describe('bidding engine upgrades — Level 9', () => {
+describe('bidding engine upgrades — Level 10', () => {
   describe('1M - 1NT opener rebids and responder follow-ups', () => {
     const oneSOneNT: BidEntry[] = [
       { seat: 'N', bid: '1S' },
@@ -543,7 +543,7 @@ describe('bidding engine upgrades — Level 9', () => {
       expect(baselineBot.chooseBid(makeBiddingView('N', sixS13, compAuction))).toBe('3S');
     });
 
-    it('makes Level 9 Penalty Doubles on trump stacks without breaking Turn-1 Takeout Doubles', () => {
+    it('makes Level 10 Penalty Doubles on trump stacks without breaking Turn-1 Takeout Doubles', () => {
       // Partner opened 1S, RHO overcalled 2H, we hold 4 Hearts with 6 HCP in Hearts (10 HCP total) -> X!
       const overcall2H: BidEntry[] = [
         { seat: 'N', bid: '1S' },
@@ -962,7 +962,7 @@ describe('bidding engine upgrades — Level 9', () => {
   });
 });
 
-describe('bidding engine upgrades — Levels 1–8', () => {
+describe('bidding engine upgrades — Levels 1–9', () => {
   it('NT stopper awareness: avoids 3NT over 8-card minor fit with worthless short suit when partnerHcp < 14', () => {
     // Own hand: 15 HCP, 2S(74, 0 HCP!)-3H-4D-4C; Partner: 11 HCP, 3S-3H-4D-3C -> combined 26, 8D fit
     const worthlessDoubletonS = makeHand('74', 'AK3', 'KQ94', 'AJ62');
@@ -971,26 +971,26 @@ describe('bidding engine upgrades — Levels 1–8', () => {
 
     // Partner has only 11 HCP (< 14): must NOT choose NT!
     expect(
-      selectBestStrain(ownCounts, partnerSuits, 26, 4, worthlessDoubletonS, 11).strain,
+      selectBestStrain(ownCounts, partnerSuits, 26, 5, worthlessDoubletonS, 11).strain,
     ).toBe('D');
 
-    // Level 4 bidding avoids blasting 3NT
+    // Level 5 bidding avoids blasting 3NT
     const sheets11 = {
       N: { suits: partnerSuits, hcp: 11, visible: true, revealedByAction: false },
       E: { suits: { S: 4, H: 4, D: 2, C: 3 }, hcp: 7, visible: true, revealedByAction: false },
       S: { suits: ownCounts, hcp: 15, visible: true, revealedByAction: false },
       W: { suits: { S: 4, H: 3, D: 3, C: 3 }, hcp: 7, visible: true, revealedByAction: false },
     };
-    const l4Call = baselineBot.chooseBid(
-      makeBiddingView('S', worthlessDoubletonS, [], 4, { factSheets: sheets11 }),
+    const l5Call = baselineBot.chooseBid(
+      makeBiddingView('S', worthlessDoubletonS, [], 5, { factSheets: sheets11 }),
     );
-    expect(l4Call).not.toBe('3NT');
-    expect(l4Call.endsWith('D')).toBe(true);
+    expect(l5Call).not.toBe('3NT');
+    expect(l5Call.endsWith('D')).toBe(true);
 
     // Same hand shape, but partner has 15 HCP (>= 14): likely holds Spade stopper -> picks NT!
     const worthlessDoubleton12 = makeHand('74', 'KQ3', 'KQ94', 'Q862'); // 12 HCP
     expect(
-      selectBestStrain(ownCounts, partnerSuits, 27, 4, worthlessDoubleton12, 15).strain,
+      selectBestStrain(ownCounts, partnerSuits, 27, 5, worthlessDoubleton12, 15).strain,
     ).toBe('NT');
   });
 
@@ -1006,7 +1006,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     // ownAces === 0 && partnerHcp = 15 < 18 -> must cap at game 4S (NOT 6S)!
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', zeroAces18, [], 6, { factSheets: sheets15 }),
+        makeBiddingView('S', zeroAces18, [], 7, { factSheets: sheets15 }),
       ),
     ).toBe('4S');
 
@@ -1017,7 +1017,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     };
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', zeroAces18, [], 6, { factSheets: sheets18 }),
+        makeBiddingView('S', zeroAces18, [], 7, { factSheets: sheets18 }),
       ),
     ).toBe('6S');
 
@@ -1029,7 +1029,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     };
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', twoAces22, [], 6, { factSheets: sheets14 }),
+        makeBiddingView('S', twoAces22, [], 7, { factSheets: sheets14 }),
       ),
     ).toBe('6S');
 
@@ -1037,12 +1037,12 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     const fourAces24 = makeHand('AKQ84', 'AQ3', 'AK7', 'A5'); // 24 HCP, 4 Aces
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', fourAces24, [], 6, { factSheets: sheets14 }),
+        makeBiddingView('S', fourAces24, [], 7, { factSheets: sheets14 }),
       ),
     ).toBe('7S');
   });
 
-  it('Law of Total Tricks in Levels 4–8: competes to 3-level with 9+ fit over opponent 2-level bid', () => {
+  it('Law of Total Tricks in Levels 5–9: competes to 3-level with 9+ fit over opponent 2-level bid', () => {
     // Combined HCP = 19 (10 + 9) + 2 distBonus = 21 (normally targetLevel 2), 9-card Heart fit!
     // Opponents bid 2S -> must compete to 3H!
     const hand9Fit = makeHand('84', 'KQ974', 'A85', 'J62'); // 10 HCP, 5H
@@ -1055,12 +1055,12 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     const auction: BidEntry[] = [{ seat: 'E', bid: '2S' }];
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', hand9Fit, auction, 6, { factSheets: sheets }),
+        makeBiddingView('S', hand9Fit, auction, 7, { factSheets: sheets }),
       ),
     ).toBe('3H');
   });
 
-  it('Levels 5–8 trump-stack Penalty Double: doubles 2+ level suit contract with 4+ trumps & >= 5 trump HCP', () => {
+  it('Levels 6–9 trump-stack Penalty Double: doubles 2+ level suit contract with 4+ trumps & >= 5 trump HCP', () => {
     // Opponents have 19 HCP (needed for 2H is 20 -> margin 1, so HCP-only rule does NOT double!).
     // South holds 4 Hearts with AQ105 (6 HCP in Hearts) and combined HCP = 21 -> MUST double 2H!
     const stackHand = makeHand('K84', 'AQT5', 'Q73', '962'); // 11 HCP, 6 in Hearts
@@ -1073,7 +1073,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     const auction: BidEntry[] = [{ seat: 'E', bid: '2H' }];
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', stackHand, auction, 6, { factSheets: sheets }),
+        makeBiddingView('S', stackHand, auction, 7, { factSheets: sheets }),
       ),
     ).toBe('X');
 
@@ -1086,12 +1086,12 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     ];
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('N', partnerHand, afterX, 6, { factSheets: sheets }),
+        makeBiddingView('N', partnerHand, afterX, 7, { factSheets: sheets }),
       ),
     ).toBe('P');
   });
 
-  it('Levels 5–8 penalty doubler stands ground and passes after opponent Redoubles (XX)', () => {
+  it('Levels 6–9 penalty doubler stands ground and passes after opponent Redoubles (XX)', () => {
     // South doubled 2H for penalty holding 5 Hearts (H:KQ952), and East redoubled (XX).
     // South MUST stand ground and pass 2H XX (never pull own penalty double to 2S!).
     const stackHand = makeHand('AJ94', 'KQ952', '84', '63'); // 10 HCP, 5 Hearts (5 trump HCP)
@@ -1111,7 +1111,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     ];
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('S', stackHand, afterXXForS, 8, { factSheets: sheets }),
+        makeBiddingView('S', stackHand, afterXXForS, 9, { factSheets: sheets }),
       ),
     ).toBe('P');
 
@@ -1123,14 +1123,14 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     ];
     expect(
       baselineBot.chooseBid(
-        makeBiddingView('N', partnerHand, afterXXForN, 8, { factSheets: sheets }),
+        makeBiddingView('N', partnerHand, afterXXForN, 9, { factSheets: sheets }),
       ),
     ).toBe('P');
 
-    // Exact natural Level 8 seed 108255 (dealer W, dealNumber 16): South must NOT pull own X after XX
+    // Exact natural Level 9 seed 108255 (dealer W, dealNumber 16): South must NOT pull own X after XX
     let state = createGame({
       mode: 'bidding',
-      level: 8,
+      level: 9,
       dealer: 'W',
       dealNumber: 16,
       seed: 108255,
@@ -1151,7 +1151,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
     }
   });
 
-  it('terminates cleanly with 0 illegal bids and 0 anti-cheat leaks across 180 full auctions (Levels 1–9)', () => {
+  it('terminates cleanly with 0 illegal bids and 0 anti-cheat leaks across 200 full deals (Levels 1–10)', () => {
     let completed = 0;
     let illegal = 0;
     let maxLen = 0;
@@ -1186,7 +1186,7 @@ describe('bidding engine upgrades — Levels 1–8', () => {
       }
     }
 
-    expect(completed).toBe(180);
+    expect(completed).toBe(200);
     expect(illegal).toBe(0);
     expect(maxLen).toBeLessThan(40);
   });

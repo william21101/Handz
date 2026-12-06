@@ -51,6 +51,22 @@ export {
   type TableChatDrawerProps,
 } from './table/TableChatDrawer';
 export {
+  HelpOverlay,
+  type HelpOverlayProps,
+} from './table/HelpOverlay';
+export {
+  CARD_RANK_ORDER,
+  getRulesForView,
+  getSoloAdviceForView,
+  type AdviceItem,
+  type RuleItem,
+  type TeachingHelpContext,
+} from './table/liveHelpEngine';
+export {
+  TeachingHandsModal,
+  type TeachingHandsModalProps,
+} from './table/TeachingHandsModal';
+export {
   DEFAULT_UI_PREFERENCES,
   RANK_FULL_NAMES,
   SEAT_FULL_NAMES,

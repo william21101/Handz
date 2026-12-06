@@ -545,7 +545,7 @@ export class RoomManager {
       code,
       visibility: msg.visibility,
       mode: msg.mode,
-      level: msg.level ?? (msg.mode === 'quick' ? 3 : 1),
+      level: msg.level ?? (msg.mode === 'quick' ? 4 : 1),
       status: 'waiting',
       hostId: playerId,
       seatsLocked: false,

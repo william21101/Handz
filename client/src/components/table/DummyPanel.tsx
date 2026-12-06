@@ -37,6 +37,8 @@ export interface DummyPanelProps {
   fourColorDeck: boolean;
   factSheet?: FactSheetEntry | null;
   factSheetsFlipped?: boolean;
+  showRemainingFactSheet?: boolean;
+  prominentFactSheet?: boolean;
   highlightedCards?: Card[];
   tapToConfirm?: boolean;
   onPlayCard: (card: Card) => void;
@@ -62,6 +64,8 @@ export function DummyPanel({
   fourColorDeck,
   factSheet = null,
   factSheetsFlipped = false,
+  showRemainingFactSheet = false,
+  prominentFactSheet = false,
   highlightedCards = [],
   tapToConfirm = false,
   onPlayCard,
@@ -178,6 +182,8 @@ export function DummyPanel({
             entry={factSheet}
             flipped={factSheetsFlipped}
             fourColorDeck={fourColorDeck}
+            showRemaining={showRemainingFactSheet}
+            prominent={prominentFactSheet}
           />
         )}
         {pendingCard && (

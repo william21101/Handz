@@ -33,7 +33,9 @@ import { DummyPanel } from './DummyPanel';
 import { FactSheetPill } from './FactSheetPill';
 import { HandFan } from './HandFan';
 import { HandHistoryDrawer } from './HandHistoryDrawer';
+import { HelpOverlay } from './HelpOverlay';
 import { LastTrickMiniPopup } from './LastTrickMiniPopup';
+import type { TeachingHelpContext } from './liveHelpEngine';
 import { PlayArena } from './PlayArena';
 import { PlayedCardsRow } from './PlayedCardsRow';
 import { ScoringSheet } from './ScoringSheet';
@@ -95,6 +97,12 @@ export interface GameTableProps {
   externalToast?: { id: string; message: string; tone?: ToastTone } | null;
   /** Optional custom banner text override */
   customBannerText?: string;
+  /** Whether to show the on-command Help (Rules & Advice) toggle (default: true; set false in Tutorial) */
+  showHelp?: boolean;
+  /** Whether Solo Advice (Light Green) is enabled inside HelpOverlay (default: true in Solo, false when showChat is true) */
+  allowAdvice?: boolean;
+  /** Optional teaching-hand context displayed in HelpOverlay */
+  teachingContext?: TeachingHelpContext | null;
 }
 
 /**
@@ -208,12 +216,26 @@ export function GameTable({
   highlightedCards = [],
   externalToast = null,
   customBannerText,
+  showHelp = true,
+  allowAdvice,
+  teachingContext = null,
 }: GameTableProps) {
+  const effectiveAllowAdvice = allowAdvice ?? !showChat;
   const [peekingLastTrick, setPeekingLastTrick] = useState(false);
   const [auctionOpen, setAuctionOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(Boolean(showHelp && teachingContext));
+  const lastTeachingTitleRef = useRef<string | null>(teachingContext?.title ?? null);
+
+  useEffect(() => {
+    const nextTitle = teachingContext?.title ?? null;
+    if (showHelp && nextTitle && nextTitle !== lastTeachingTitleRef.current) {
+      setHelpOpen(true);
+    }
+    lastTeachingTitleRef.current = nextTitle;
+  }, [showHelp, teachingContext?.title]);
   const [localToast, setLocalToast] = useState<{
     message: string;
     tone: ToastTone;
@@ -361,7 +383,11 @@ export function GameTable({
       const dealInspectorOpen = Boolean(
         document.querySelector('[data-testid="all-hands-inspector"]'),
       );
-      const otherModalOpen = historyOpen || chatOpen || dealInspectorOpen;
+      const teachingModalOpen = Boolean(
+        document.querySelector('[data-testid="teaching-hands-modal"]'),
+      );
+      const otherModalOpen =
+        historyOpen || chatOpen || dealInspectorOpen || teachingModalOpen;
 
       if (
         e.key === 'Escape' &&
@@ -380,6 +406,24 @@ export function GameTable({
         e.preventDefault();
         setPeekingLastTrick(false);
         setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      const isStrainKeyActive =
+        (view.phase === 'choose_strain' && view.canAct) ||
+        (view.phase === 'bidding' &&
+          view.canAct &&
+          getLevelConfig(view.level).auctionKind === 'level_strain');
+      if (
+        key === 'h' &&
+        showHelp &&
+        !isStrainKeyActive &&
+        !otherModalOpen &&
+        !auctionOpen &&
+        !shortcutsOpen
+      ) {
+        e.preventDefault();
+        setHelpOpen((prev) => !prev);
         return;
       }
 
@@ -411,7 +455,8 @@ export function GameTable({
         shortcutsOpen ||
         historyOpen ||
         chatOpen ||
-        dealInspectorOpen
+        dealInspectorOpen ||
+        teachingModalOpen
       ) {
         return;
       }
@@ -527,6 +572,7 @@ export function GameTable({
     shortcutsOpen,
     historyOpen,
     chatOpen,
+    showHelp,
     isTrickPaused,
     onSkipTrickPause,
     canControlDeal,
@@ -626,6 +672,24 @@ export function GameTable({
   const activeToastMessage = externalToast?.message ?? localToast?.message ?? null;
   const activeToastTone = externalToast?.tone ?? localToast?.tone ?? 'warning';
 
+  const levelConfig = getLevelConfig(view.level);
+  const showRemainingFactSheets =
+    view.mode !== 'quick' && levelConfig.liveSuitCounts;
+  const prominentFactSheets =
+    view.mode !== 'quick' && levelConfig.prominentSuitCounts;
+  const leftShowsSideDummy = Boolean(
+    view.dummyRevealed &&
+      dummySeat === seatMap.left &&
+      view.dummyHand &&
+      view.dummyHand.length > 0,
+  );
+  const rightShowsSideDummy = Boolean(
+    view.dummyRevealed &&
+      dummySeat === seatMap.right &&
+      view.dummyHand &&
+      view.dummyHand.length > 0,
+  );
+
   return (
     <div
       data-theme={prefs.theme}
@@ -639,6 +703,8 @@ export function GameTable({
         onChangePrefs={onChangePrefs}
         onOpenAuctionHistory={() => setAuctionOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        helpOpen={showHelp ? helpOpen : undefined}
+        onToggleHelp={showHelp ? () => setHelpOpen((prev) => !prev) : undefined}
         sessionScore={sessionScore}
         handHistoryCount={handHistory.length}
         onOpenHandHistory={() => setHistoryOpen(true)}
@@ -695,6 +761,8 @@ export function GameTable({
           fourColorDeck={prefs.fourColorDeck}
           factSheet={view.factSheets?.[seatMap.top] ?? null}
           factSheetsFlipped={view.factSheetsFlipped}
+          showRemainingFactSheet={showRemainingFactSheets}
+          prominentFactSheet={prominentFactSheets}
           highlightedCards={canPlayFromTopDummy ? highlightedCards : []}
           tapToConfirm={prefs.tapToConfirm}
           onPlayCard={handlePlayCardFromTable}
@@ -724,7 +792,9 @@ export function GameTable({
                     entry={view.factSheets[seatMap.left]}
                     flipped={view.factSheetsFlipped}
                     fourColorDeck={prefs.fourColorDeck}
-                    compact
+                    showRemaining={showRemainingFactSheets}
+                    prominent={prominentFactSheets}
+                    compact={!prominentFactSheets}
                   />
                 )}
               </div>
@@ -747,7 +817,9 @@ export function GameTable({
                     entry={view.factSheets[seatMap.right]}
                     flipped={view.factSheetsFlipped}
                     fourColorDeck={prefs.fourColorDeck}
-                    compact
+                    showRemaining={showRemainingFactSheets}
+                    prominent={prominentFactSheets}
+                    compact={!prominentFactSheets}
                   />
                 )}
               </div>
@@ -794,6 +866,13 @@ export function GameTable({
                 entry={view.factSheets[seatMap.left]}
                 flipped={view.factSheetsFlipped}
                 fourColorDeck={prefs.fourColorDeck}
+                showRemaining={showRemainingFactSheets}
+                prominent={prominentFactSheets}
+                orientation={
+                  prominentFactSheets && !leftShowsSideDummy
+                    ? 'vertical'
+                    : 'horizontal'
+                }
               />
             )}
             {view.dummyRevealed &&
@@ -896,6 +975,13 @@ export function GameTable({
                 entry={view.factSheets[seatMap.right]}
                 flipped={view.factSheetsFlipped}
                 fourColorDeck={prefs.fourColorDeck}
+                showRemaining={showRemainingFactSheets}
+                prominent={prominentFactSheets}
+                orientation={
+                  prominentFactSheets && !rightShowsSideDummy
+                    ? 'vertical'
+                    : 'horizontal'
+                }
               />
             )}
             {view.dummyRevealed &&
@@ -978,6 +1064,8 @@ export function GameTable({
                 entry={view.factSheets[seatMap.bottom]}
                 flipped={view.factSheetsFlipped}
                 fourColorDeck={prefs.fourColorDeck}
+                showRemaining={showRemainingFactSheets}
+                prominent={prominentFactSheets}
               />
             )}
             {showPlayedCardsRow && view.viewerSeat !== null && (
@@ -1023,6 +1111,19 @@ export function GameTable({
           )}
         </div>
       </main>
+
+      {/* On-Demand Help Panel (Dark Green Rules everywhere; Light Green Advice Solo-only) */}
+      {showHelp && (
+        <HelpOverlay
+          open={helpOpen}
+          view={view}
+          seats={seats}
+          fourColorDeck={prefs.fourColorDeck}
+          allowAdvice={effectiveAllowAdvice}
+          teachingContext={teachingContext}
+          onClose={() => setHelpOpen(false)}
+        />
+      )}
 
       {/* Optional Tutorial Coach / Custom Overlay */}
       {overlay}

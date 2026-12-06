@@ -9,6 +9,7 @@ import {
   createGame,
   getLegalBids,
   getLegalCards,
+  getLevelConfig,
   nextSeat,
   replayGame,
   sanitizeViewForSeat,
@@ -17,6 +18,7 @@ import {
   type BotStrategy,
   type Card,
   type CompletedTrick,
+  type Contract,
   type GameMode,
   type GameState,
   type HandScore,
@@ -69,8 +71,10 @@ export interface LocalGameControllerOptions {
   autoPlaySingletons?: boolean;
   seed?: number;
   dealer?: Seat;
-  /** Optional preset deal hands (useful for deterministic tests). */
+  /** Optional preset deal hands (useful for deterministic tests and teaching hands). */
   hands?: Record<Seat, Card[]>;
+  /** Optional fixed contract for play-only deals (e.g. Level 1 teaching hands). */
+  contract?: Contract;
   bot?: BotStrategy;
   /** Optional explicit timer overrides (useful for deterministic tests). */
   timings?: Partial<LocalGameTimings>;
@@ -222,6 +226,7 @@ export class LocalGameController implements GameController {
       dealNumber: 1,
       seed: options.seed,
       hands: options.hands,
+      contract: options.contract,
     });
 
     this.recordTrickSnapshotIfReady();
@@ -293,6 +298,34 @@ export class LocalGameController implements GameController {
   setLevel(level: HandzLevel): void {
     this.setMode('bidding', level);
   }
+
+  loadCustomDeal = (options: {
+    mode: GameMode;
+    level: HandzLevel;
+    hands: Record<Seat, Card[]>;
+    dealer?: Seat;
+    contract?: Contract;
+  }): void => {
+    if (this.disposed) return;
+    this.flushPendingScoredHand();
+    this.clearTimers();
+    this.clearToast();
+    this.pausedTrick = null;
+    this.isReplayDeal = false;
+    this.recordedDealKey = null;
+    this.trickSnapshots = [];
+    this.state = createGame({
+      mode: options.mode,
+      level: options.level,
+      hands: options.hands,
+      dealer: options.dealer ?? HUMAN_SEAT,
+      contract: options.contract,
+      dealNumber: 1,
+    });
+    this.recordTrickSnapshotIfReady();
+    this.emit();
+    this.scheduleNextAction();
+  };
 
   makeBid = (bid: BidValue): void => {
     if (this.disposed) return;
@@ -600,7 +633,7 @@ export class LocalGameController implements GameController {
         this.recordTrickSnapshotIfReady();
 
         if (
-          nextState.level === 7 &&
+          getLevelConfig(nextState.level).factSheetMode === 'hide_after_trick_1' &&
           nextState.mode === 'bidding' &&
           prevCompletedCount === 0 &&
           nextState.completedTricks.length === 1

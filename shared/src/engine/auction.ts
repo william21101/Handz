@@ -201,7 +201,7 @@ export function makeStrainBid(level: BidLevel, strain: Strain): StrainBid {
 }
 
 /**
- * Numeric rank (0..34) for comparing Level 4–9 strain bids:
+ * Numeric rank (0..34) for comparing Level 5–10 strain bids:
  * 1C=0, 1D=1, 1H=2, 1S=3, 1NT=4, 2C=5, ..., 7NT=34.
  */
 export function strainBidOrderIndex(level: BidLevel, strain: Strain): number {
@@ -303,10 +303,13 @@ export function getLegalBids(
   }
 
   const config = getLevelConfig(level);
+  if (config.auctionKind === 'none') {
+    return [];
+  }
   const highest = getHighestBid(auction);
   const legal: BidCall[] = ['P'];
 
-  // Level 8: Reveal option (once per seat during the auction)
+  // Level 9: Reveal option (once per seat during the auction)
   if (
     config.factSheetMode === 'reveal_action' &&
     seat !== undefined &&
@@ -315,7 +318,7 @@ export function getLegalBids(
     legal.push('R');
   }
 
-  // Level 5+: Double / Redouble
+  // Level 6+: Double / Redouble
   if (config.allowDoubleRedouble && highest && seat !== undefined) {
     if (highest.doubled === 'none' && !isSamePartnership(seat, highest.seat)) {
       legal.push('X');
@@ -353,9 +356,9 @@ export function getLegalBids(
 }
 
 /**
- * Determines declarer for a completed Level 4–9 auction:
- * - 'final_bidder' (Levels 4–7): the seat that made the final contract bid
- * - 'first_strain_bidder' (Levels 8–9): the first partner on the declaring side
+ * Determines declarer for a completed Level 5–10 auction:
+ * - 'final_bidder' (Levels 5–8): the seat that made the final contract bid
+ * - 'first_strain_bidder' (Levels 9–10): the first partner on the declaring side
  *   who bid the final strain (standard bridge rule)
  */
 export function resolveDeclarer(
@@ -380,11 +383,11 @@ export function resolveDeclarer(
 
 /**
  * Applies a call during the 'bidding' phase.
- * - On 'R' (Level 8): reveals seat's fact sheet and passes turn clockwise.
+ * - On 'R' (Level 9): reveals seat's fact sheet and passes turn clockwise.
  * - On passed-out auction: cleanly redeals with dealNumber + 1 and rotated dealer.
  * - On completed contract:
- *   - Levels 1–3: enters 'choose_strain' with highest bidder's turn.
- *   - Levels 4–9: resolves declarer, locks contract, sorts hands, and enters 'playing'.
+ *   - Levels 2–4: enters 'choose_strain' with highest bidder's turn.
+ *   - Levels 5–10: resolves declarer, locks contract, sorts hands, and enters 'playing'.
  */
 export function applyBid(
   state: GameState,
@@ -472,7 +475,7 @@ export function applyBid(
       };
     }
 
-    // Level 4–9: strain is already determined by the winning bid
+    // Level 5–10: strain is already determined by the winning bid
     const strain = nextHighestBid.strain!;
     const declarer = resolveDeclarer(
       nextAuction,
@@ -535,7 +538,7 @@ export function applyBid(
 }
 
 /**
- * Locks the trump strain (or NT) after a Level 1–3 auction is won,
+ * Locks the trump strain (or NT) after a Level 2–4 auction is won,
  * re-sorts hands with the chosen trump on the left, and begins trick play
  * with the opening lead from the player to the left of declarer.
  */

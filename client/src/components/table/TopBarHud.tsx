@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   FastForward,
   Gavel,
+  HelpCircle,
   Keyboard,
   ListChecks,
   MessageSquare,
@@ -40,6 +41,8 @@ export interface TopBarHudProps {
   showChat?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
+  helpOpen?: boolean;
+  onToggleHelp?: () => void;
   onExit?: () => void;
   headerExtra?: ReactNode;
 }
@@ -90,6 +93,8 @@ export function TopBarHud({
   showChat = false,
   unreadChatCount = 0,
   onToggleChat,
+  helpOpen = false,
+  onToggleHelp,
   onExit,
   headerExtra,
 }: TopBarHudProps) {
@@ -299,6 +304,25 @@ export function TopBarHud({
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
+            </button>
+          )}
+
+          {onToggleHelp && (
+            <button
+              type="button"
+              onClick={onToggleHelp}
+              data-testid="toggle-help-btn"
+              aria-expanded={helpOpen}
+              aria-label="Help — Rules and Advice"
+              title="Help (H)"
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold transition-colors sm:h-8 sm:px-2.5 hz-focus-ring ${
+                helpOpen
+                  ? 'border-[var(--hz-rule-border)] bg-[var(--hz-rule-badge-bg)] text-[var(--hz-rule-badge-text)]'
+                  : 'border-[var(--hz-rule-border)]/45 bg-[var(--hz-rule-bg)] text-[var(--hz-rule-text)] hover:border-[var(--hz-rule-border)] hover:bg-[var(--hz-rule-badge-bg)] hover:text-[var(--hz-rule-badge-text)]'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="hidden sm:inline">Help</span>
             </button>
           )}
 

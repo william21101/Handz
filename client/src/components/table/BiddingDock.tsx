@@ -70,11 +70,11 @@ function AuctionCell({
 }
 
 /**
- * Succinct, big-graphics NYT Editorial Bidding Box.
- * - Levels 1–3: Clean horizontal 1–7 level strip + full-width Pass pill.
- * - Levels 4–9: Compact 2-tier Bidding Box (1–7 level tabs + 5 large suit/NT buttons)
+ * Succinct, big-graphics NYT Editorial Bidding Box supporting all 10 Handz levels.
+ * - Levels 2–4: Clean horizontal 1–7 level strip + full-width Pass pill.
+ * - Levels 5–10: Compact 2-tier Bidding Box (1–7 level tabs + 5 large suit/NT buttons)
  *   auto-focused on the lowest legal level so most bids take 1 tap.
- * - Supports X/XX, Level 8 Reveal, and collapsible Level 9 Guide.
+ * - Supports X/XX (Levels 6–10), Level 9 Reveal, and collapsible Level 10 Guide.
  */
 export function BiddingDock({
   auction,
@@ -84,7 +84,7 @@ export function BiddingDock({
   legalBids,
   canAct,
   seats,
-  level = 1,
+  level = 2,
   fourColorDeck = false,
   onMakeBid,
   externalLevelRequest = null,
@@ -243,7 +243,7 @@ export function BiddingDock({
           )}
         </div>
 
-        {level === 9 && (
+        {config.showBiddingGuide && (
           <button
             type="button"
             onClick={() => setGuideOpen((v) => !v)}
@@ -260,8 +260,8 @@ export function BiddingDock({
         )}
       </div>
 
-      {/* Optional Level 9 Bridge Bidding Guide */}
-      {level === 9 && guideOpen && (
+      {/* Optional Bridge Graduation (Level 10) Bidding Guide */}
+      {config.showBiddingGuide && guideOpen && (
         <div
           data-testid="level9-bidding-guide"
           className="mb-3.5 rounded-lg border border-[var(--hz-border)] bg-[var(--hz-bg)] p-3 text-xs leading-relaxed text-[var(--hz-text-secondary)]"
@@ -458,7 +458,7 @@ export function BiddingDock({
             </div>
           </div>
         ) : (
-          /* Levels 1–3: Clean horizontal 1–7 level buttons + full-width Pass pill */
+          /* Levels 2–4: Clean horizontal 1–7 level buttons + full-width Pass pill */
           <div className="space-y-2 sm:space-y-3">
             <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {LEVEL_ONLY_BIDS.map((lvlCall) => {

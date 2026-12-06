@@ -27,7 +27,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['C', 'D', 'H', 'S', 'N'], joiner: '/', description: 'Choose suit or No Trump' },
       { keys: ['P'], description: 'Pass' },
       { keys: ['X'], description: 'Double / Redouble' },
-      { keys: ['R'], description: 'Reveal (Level 8)' },
+      { keys: ['R'], description: 'Reveal (Level 9)' },
     ],
   },
   {
@@ -40,6 +40,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Views',
     items: [
+      { keys: ['H'], description: 'Toggle Help (Rules & Advice)' },
       { keys: ['L'], description: 'Peek at Last Trick' },
       { keys: ['A'], description: 'Auction History' },
       { keys: ['Enter'], description: 'Next Hand (after scoring)' },
