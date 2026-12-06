@@ -33,7 +33,7 @@ export function countSuits(cards: readonly Card[]): Record<Suit, number> {
   return counts;
 }
 
-function countHonors(cards: readonly Card[]): number {
+export function countHonors(cards: readonly Card[]): number {
   let honors = 0;
   for (const card of cards) {
     if (card.rank >= 10) honors += 1;
@@ -41,7 +41,7 @@ function countHonors(cards: readonly Card[]): number {
   return honors;
 }
 
-function countAces(cards: readonly Card[]): number {
+export function countAces(cards: readonly Card[]): number {
   let aces = 0;
   for (const card of cards) {
     if (card.rank === 14) aces += 1;
@@ -49,7 +49,7 @@ function countAces(cards: readonly Card[]): number {
   return aces;
 }
 
-function suitHcp(cards: readonly Card[], suit: Suit): number {
+export function suitHcp(cards: readonly Card[], suit: Suit): number {
   let pts = 0;
   for (const c of cards) {
     if (c.suit !== suit) continue;
@@ -69,7 +69,7 @@ function countSuitHonors(cards: readonly Card[], suit: Suit): number {
   return honors;
 }
 
-function hasStopper(cards: readonly Card[], suit: Suit): boolean {
+export function hasStopper(cards: readonly Card[], suit: Suit): boolean {
   const inSuit = cards.filter((c) => c.suit === suit);
   if (inSuit.some((c) => c.rank === 14)) return true;
   if (inSuit.some((c) => c.rank === 13) && inSuit.length >= 2) return true;
@@ -77,7 +77,7 @@ function hasStopper(cards: readonly Card[], suit: Suit): boolean {
   return false;
 }
 
-function isBalanced(counts: Record<Suit, number>): boolean {
+export function isBalanced(counts: Record<Suit, number>): boolean {
   let doubletons = 0;
   for (const suit of SUITS) {
     if (counts[suit] <= 1) return false;
@@ -235,7 +235,7 @@ function shortnessPointsForTrump(
  * doubleton=1) primarily in the short trump hand (or the shorter-side-suit hand
  * on a symmetric 4-4 fit), plus +1 per trump beyond 8.
  */
-function calculateDistributionalBonus(
+export function calculateDistributionalBonus(
   own: Record<Suit, number>,
   partner: Record<Suit, number>,
   strain: Strain,
@@ -261,7 +261,7 @@ function calculateDistributionalBonus(
   return Math.min(5, shortPts + extraTrumps);
 }
 
-function gameLevelForStrain(strain: Strain, level: HandzLevel): BidLevel {
+export function gameLevelForStrain(strain: Strain, level: HandzLevel): BidLevel {
   const config = getLevelConfig(level);
   if (
     config.scoringTier === 'level1_flat' ||
@@ -274,7 +274,7 @@ function gameLevelForStrain(strain: Strain, level: HandzLevel): BidLevel {
   return 5;
 }
 
-function requiredHcpForContract(bidLevel: BidLevel, strain: Strain): number {
+export function requiredHcpForContract(bidLevel: BidLevel, strain: Strain): number {
   if (bidLevel >= 7) return 37;
   if (bidLevel === 6) return 33;
   if (strain === 'NT') {
@@ -295,7 +295,7 @@ function requiredHcpForContract(bidLevel: BidLevel, strain: Strain): number {
   return 19;
 }
 
-function targetLevelForStrength(
+export function targetLevelForStrength(
   effectivePts: number,
   strain: Strain,
   handzLevel: HandzLevel,
@@ -405,7 +405,7 @@ function chooseBidLevel1(view: SanitizedGameView): BidCall {
  * own Aces + partner's visible HCP. Prevents jumping to 6-level off two Aces or
  * 7-level without likely coverage of all 4 Aces.
  */
-function applySlamAceCheck(
+export function applySlamAceCheck(
   targetLevel: number,
   gameLvl: BidLevel,
   ownAces: number,
@@ -803,7 +803,7 @@ function chooseBidLevel8(view: SanitizedGameView): BidCall {
   return 'P';
 }
 
-interface Level9AuctionInfo {
+export interface Level9AuctionInfo {
   firstContractEntry: { seat: Seat; level: BidLevel; strain: Strain } | null;
   myNaturalSuits: { level: BidLevel; suit: Suit }[];
   partnerNaturalSuits: { level: BidLevel; suit: Suit }[];
@@ -816,7 +816,7 @@ interface Level9AuctionInfo {
   sawBlackwood4NTByPartner: boolean;
 }
 
-function analyzeLevel9Auction(
+export function analyzeLevel9Auction(
   view: SanitizedGameView,
   seat: Seat,
   partner: Seat,

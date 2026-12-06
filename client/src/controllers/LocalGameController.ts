@@ -886,6 +886,7 @@ export class LocalGameController implements GameController {
       seed: this.state.seed,
       mode: this.state.mode,
       level: this.state.level,
+      vulnerability: this.state.vulnerability,
       dealer: this.state.dealer,
       auction: this.state.auction.map((e) => ({ ...e })),
       score: {

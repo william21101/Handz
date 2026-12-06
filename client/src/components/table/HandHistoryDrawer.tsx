@@ -18,6 +18,7 @@ export interface HandHistoryDrawerProps {
   seats: Record<Seat, SeatInfo>;
   viewerSeat: Seat | null;
   fourColorDeck: boolean;
+  allowAdvice?: boolean;
   onClose: () => void;
 }
 
@@ -32,6 +33,7 @@ export function HandHistoryDrawer({
   seats,
   viewerSeat,
   fourColorDeck,
+  allowAdvice = true,
   onClose,
 }: HandHistoryDrawerProps) {
   const [selectedEntry, setSelectedEntry] = useState<HandHistoryEntry | null>(
@@ -231,6 +233,10 @@ export function HandHistoryDrawer({
           completedTricks={selectedEntry.completedTricks}
           auction={selectedEntry.auction}
           dealer={selectedEntry.dealer}
+          level={selectedEntry.level}
+          vulnerability={selectedEntry.vulnerability ?? 'none'}
+          viewerSeat={viewerSeat}
+          allowAdvice={allowAdvice}
           seats={seats}
           fourColorDeck={fourColorDeck}
           onClose={() => setSelectedEntry(null)}

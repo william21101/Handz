@@ -15,6 +15,10 @@ export interface RateLimitConfig {
   maxActiveRooms?: number;
   /** Max concurrent WebSocket connections per IP. Default: 30 */
   maxConnectionsPerIp?: number;
+  /** Max POST /api/analyze-bid requests per IP within analyzeBidWindowMs. Default: 20 */
+  analyzeBidMax?: number;
+  /** Sliding window in ms for /api/analyze-bid rate limit. Default: 60_000 (1 min) */
+  analyzeBidWindowMs?: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: Required<RateLimitConfig> = {
@@ -26,6 +30,8 @@ export const DEFAULT_RATE_LIMIT_CONFIG: Required<RateLimitConfig> = {
   chatMessageWindowMs: 10_000,
   maxActiveRooms: 100,
   maxConnectionsPerIp: 30,
+  analyzeBidMax: 20,
+  analyzeBidWindowMs: 60_000,
 };
 
 /**

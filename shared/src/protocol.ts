@@ -407,3 +407,41 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
+
+// ============================================================================
+// Bidding Coach HTTP API (`POST /api/analyze-bid`)
+// ============================================================================
+
+export const AnalyzeBidRequestSchema = z.object({
+  view: SanitizedGameViewSchema,
+  candidateBid: BidCallSchema.optional(),
+  question: z.string().trim().min(1).max(240).optional(),
+});
+
+export type AnalyzeBidRequest = z.infer<typeof AnalyzeBidRequestSchema>;
+
+export const BidCoachNarrationSchema = z.object({
+  headline: z.string().min(1).max(240),
+  explanation: z.string().min(1).max(900),
+  keyPoints: z.array(z.string().min(1).max(260)).min(1).max(5),
+  alternativeNote: z.string().max(450).optional(),
+  answerToQuestion: z.string().max(600).optional(),
+});
+
+export type BidCoachNarration = z.infer<typeof BidCoachNarrationSchema>;
+
+export const AnalyzeBidSourceSchema = z.enum([
+  'gemini_grounded',
+  'engine',
+  'engine_fallback',
+]);
+
+export type AnalyzeBidSource = z.infer<typeof AnalyzeBidSourceSchema>;
+
+export interface AnalyzeBidResponse {
+  analysis: import('./bot/biddingAnalyzer.js').BidAnalysis;
+  comparison?: import('./bot/biddingAnalyzer.js').BidComparison;
+  narration: BidCoachNarration;
+  source: AnalyzeBidSource;
+  cached: boolean;
+}

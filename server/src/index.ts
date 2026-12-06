@@ -10,12 +10,21 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
+  AnalyzeBidRequestSchema,
   ClientMessageSchema,
   createGame,
   type BotStrategy,
   type ServerMessage,
 } from '@handz/shared';
-import type { RateLimitConfig } from './rateLimit.js';
+import {
+  BiddingCoachService,
+  type BiddingCoachOptions,
+} from './biddingCoach.js';
+import {
+  DEFAULT_RATE_LIMIT_CONFIG,
+  SlidingWindowLimiter,
+  type RateLimitConfig,
+} from './rateLimit.js';
 import { RoomManager, type ClientConnection } from './roomManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,6 +59,7 @@ export interface CreateServerOptions {
   /** Trust reverse-proxy X-Forwarded-For header; defaults to TRUST_PROXY or Cloud Run K_SERVICE */
   trustProxy?: boolean;
   rateLimit?: RateLimitConfig;
+  biddingCoach?: BiddingCoachOptions;
   botStrategy?: BotStrategy;
   createGameFn?: typeof createGame;
   onError?: (err: unknown, context: string) => void;
@@ -279,6 +289,20 @@ export async function createServer(
     },
   });
 
+  const biddingCoach = new BiddingCoachService({
+    ...options.biddingCoach,
+    onFallback: (reason, err) => {
+      fastify.log.warn({ reason, err }, 'Bidding coach fell back to deterministic engine');
+      options.biddingCoach?.onFallback?.(reason, err);
+    },
+  });
+
+  const analyzeBidLimiter = new SlidingWindowLimiter(
+    rateLimitConfig?.analyzeBidMax ?? DEFAULT_RATE_LIMIT_CONFIG.analyzeBidMax,
+    rateLimitConfig?.analyzeBidWindowMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.analyzeBidWindowMs,
+  );
+
   // ==========================================================================
   // REST Endpoints
   // ==========================================================================
@@ -295,6 +319,42 @@ export async function createServer(
     return {
       rooms: roomManager.getPublicRoomSummaries(),
     };
+  });
+
+  fastify.post('/api/analyze-bid', async (request, reply) => {
+    const clientIp = extractClientIp(request.raw, trustProxy);
+    if (!analyzeBidLimiter.allow(clientIp)) {
+      return reply.code(429).send({
+        error: 'RATE_LIMITED',
+        message: 'Too many bidding coach requests. Please wait a moment.',
+      });
+    }
+
+    const validated = AnalyzeBidRequestSchema.safeParse(request.body);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: issue
+          ? `${issue.path.join('.') || 'body'}: ${issue.message}`
+          : 'Invalid analyze-bid request payload.',
+      });
+    }
+
+    const { view } = validated.data;
+    if (
+      view.level === 1 ||
+      (view.phase !== 'bidding' && view.phase !== 'choose_strain')
+    ) {
+      return reply.code(400).send({
+        error: 'BIDDING_PHASE_REQUIRED',
+        message:
+          'Bidding analysis is only available during bidding or strain selection on Levels 2–10.',
+      });
+    }
+
+    const response = await biddingCoach.analyze(validated.data);
+    return reply.code(200).send(response);
   });
 
   // ==========================================================================
@@ -509,6 +569,7 @@ export async function createServer(
     }
 
     roomManager.destroy();
+    analyzeBidLimiter.clear();
 
     for (const client of wss.clients) {
       client.terminate();

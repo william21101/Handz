@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type {
-  BidEntry,
-  Card,
-  CompletedTrick,
-  HandScore,
-  Seat,
-  SeatInfo,
+import {
+  RANKS,
+  SUITS,
+  type BidEntry,
+  type Card,
+  type CompletedTrick,
+  type HandScore,
+  type Rank,
+  type Seat,
+  type SeatInfo,
+  type Suit,
 } from '@handz/shared';
 import { DealInspectorModal } from '../table/DealInspectorModal';
 
@@ -224,5 +228,97 @@ describe('DealInspectorModal', () => {
     // Header row uses flex-wrap so badges never squeeze "West" into "W..."
     const headerRow = westBox.firstElementChild;
     expect(headerRow?.className).toContain('flex-wrap');
+  });
+
+  it('supports deterministic fair-information Review My Bids in Solo and hides it in Multiplayer', () => {
+    const rankMap: Record<string, Rank> = {
+      A: 14, K: 13, Q: 12, J: 11, T: 10,
+      '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2,
+    };
+    const parse = (spec: string): Card[] => {
+      const out: Card[] = [];
+      for (const token of spec.split(/\s+/)) {
+        const suit = token[0] as Suit;
+        for (let i = 1; i < token.length; i++) {
+          out.push({ suit, rank: rankMap[token[i]!]! });
+        }
+      }
+      return out;
+    };
+    const north = parse('SAQ4 HKQ3 DKJ64 CJ52'); // 16 HCP balanced (1NT)
+    const south = parse('SK82 HJ74 DQT5 CKQ63'); // 11 HCP balanced (should bid 3NT!)
+    const used = new Set([...north, ...south].map((c) => `${c.suit}${c.rank}`));
+    const rem: Card[] = [];
+    for (const s of SUITS) {
+      for (const r of RANKS) {
+        if (!used.has(`${s}${r}`)) rem.push({ suit: s, rank: r });
+      }
+    }
+    const fullHands: Record<Seat, Card[]> = {
+      N: north,
+      S: south,
+      E: rem.slice(0, 13),
+      W: rem.slice(13, 26),
+    };
+    const l10Auction: BidEntry[] = [
+      { seat: 'N', bid: '1NT' },
+      { seat: 'E', bid: 'P' },
+      { seat: 'S', bid: '2NT' }, // Underbid! Best is 3NT
+      { seat: 'W', bid: 'P' },
+      { seat: 'N', bid: '3NT' },
+      { seat: 'E', bid: 'P' },
+      { seat: 'S', bid: 'P' }, // Optimal stop
+      { seat: 'W', bid: 'P' },
+    ];
+
+    const { rerender } = render(
+      <DealInspectorModal
+        open
+        score={SCORE}
+        allHands={fullHands}
+        completedTricks={TRICKS}
+        auction={l10Auction}
+        dealer="N"
+        level={10}
+        vulnerability="none"
+        viewerSeat="S"
+        allowAdvice={true}
+        seats={SEATS}
+        fourColorDeck={false}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('inspector-toggle-auction'));
+    const reviewBtn = screen.getByTestId('inspector-review-bids-btn');
+    expect(reviewBtn.textContent).toContain('Review My Bids');
+
+    fireEvent.click(reviewBtn);
+    const list = screen.getByTestId('inspector-bid-review-list');
+    expect(list.textContent).toContain('1/2 Optimal');
+    expect(screen.getByTestId('inspector-bid-review-item-0').textContent).toContain('Underbid');
+    expect(screen.getByTestId('inspector-bid-review-item-0').textContent).toContain('3NT');
+    expect(screen.getByTestId('inspector-bid-review-item-1').textContent).toContain('Optimal');
+
+    // Strictly omitted when allowAdvice={false} (Multiplayer)
+    rerender(
+      <DealInspectorModal
+        open
+        score={SCORE}
+        allHands={fullHands}
+        completedTricks={TRICKS}
+        auction={l10Auction}
+        dealer="N"
+        level={10}
+        vulnerability="none"
+        viewerSeat="S"
+        allowAdvice={false}
+        seats={SEATS}
+        fourColorDeck={false}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('inspector-review-bids-btn')).toBeNull();
+    expect(screen.queryByTestId('inspector-bid-review-list')).toBeNull();
   });
 });

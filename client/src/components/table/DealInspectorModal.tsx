@@ -17,13 +17,18 @@ import {
 import {
   RANK_LABELS,
   calculateHcp,
+  formatBidCallCompact,
+  reviewAuction,
+  type AuctionReviewGrade,
   type BidEntry,
   type Card,
   type CompletedTrick,
   type HandScore,
+  type HandzLevel,
   type Seat,
   type SeatInfo,
   type Suit,
+  type Vulnerability,
 } from '@handz/shared';
 import { PlayingCard } from '../cards/PlayingCard';
 import { SuitIcon } from '../cards/SuitIcon';
@@ -46,6 +51,10 @@ export interface DealInspectorModalProps {
   fourColorDeck: boolean;
   auction?: BidEntry[];
   dealer?: Seat;
+  level?: HandzLevel;
+  vulnerability?: Vulnerability;
+  viewerSeat?: Seat | null;
+  allowAdvice?: boolean;
   dealShareUrl?: string | null;
   onReplayFromTrick?: (trickIndex: number) => void;
   onClose: () => void;
@@ -190,6 +199,10 @@ export function DealInspectorModal({
   fourColorDeck,
   auction,
   dealer,
+  level,
+  vulnerability = 'none',
+  viewerSeat = null,
+  allowAdvice = true,
   dealShareUrl = null,
   onReplayFromTrick,
   onClose,
@@ -198,6 +211,7 @@ export function DealInspectorModal({
   // 0 = Full initial deal; 1..maxStep = Trick 1..13
   const [step, setStep] = useState(0);
   const [auctionOpen, setAuctionOpen] = useState(false);
+  const [bidReviewOpen, setBidReviewOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -208,6 +222,7 @@ export function DealInspectorModal({
     if (open) {
       setStep(0);
       setAuctionOpen(false);
+      setBidReviewOpen(false);
       setCopiedLink(false);
     }
   }, [open]);
@@ -312,6 +327,45 @@ export function DealInspectorModal({
 
   const hasAuction = Boolean(auction && auction.length > 0);
   const effectiveDealer: Seat = dealer ?? auction?.[0]?.seat ?? 'S';
+  const canReviewBids =
+    allowAdvice &&
+    hasAuction &&
+    level !== undefined &&
+    level >= 2 &&
+    viewerSeat !== null;
+
+  const auctionReview = useMemo(() => {
+    if (!canReviewBids || !bidReviewOpen || !auction || !level || !viewerSeat) {
+      return [];
+    }
+    return reviewAuction({
+      level,
+      vulnerability,
+      dealer: effectiveDealer,
+      allHands,
+      auction,
+      viewerSeat,
+    });
+  }, [
+    canReviewBids,
+    bidReviewOpen,
+    auction,
+    level,
+    vulnerability,
+    effectiveDealer,
+    allHands,
+    viewerSeat,
+  ]);
+
+  const gradeBadgeClass = (grade: AuctionReviewGrade): string => {
+    if (grade === 'Optimal') {
+      return 'border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)]';
+    }
+    if (grade === 'Reasonable') {
+      return 'border-[var(--hz-border)] bg-[var(--hz-surface-subtle)] text-[var(--hz-text-secondary)]';
+    }
+    return 'border-[var(--hz-danger)]/50 bg-[var(--hz-danger-soft)] text-[var(--hz-danger)]';
+  };
 
   return (
     <AnimatePresence>
@@ -429,19 +483,101 @@ export function DealInspectorModal({
             {hasAuction && auctionOpen && auction && (
               <div
                 data-testid="inspector-auction-panel"
-                className="shrink-0 border-b border-[var(--hz-border)] bg-[var(--hz-surface-subtle)]/60 px-4 py-2.5"
+                className="shrink-0 max-h-[38dvh] overflow-y-auto border-b border-[var(--hz-border)] bg-[var(--hz-surface-subtle)]/60 px-4 py-2.5 hz-scroll"
               >
-                <div className="mx-auto max-w-sm">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[var(--hz-text-secondary)]">
-                    <span>Auction ({auction.length} calls)</span>
-                    <span>Dealer: {SEAT_FULL_NAMES[effectiveDealer]}</span>
+                <div className="mx-auto max-w-xl">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--hz-text-secondary)]">
+                    <div className="flex items-center gap-2">
+                      <span>Auction ({auction.length} calls)</span>
+                      <span>· Dealer: {SEAT_FULL_NAMES[effectiveDealer]}</span>
+                    </div>
+                    {canReviewBids && (
+                      <button
+                        type="button"
+                        data-testid="inspector-review-bids-btn"
+                        aria-expanded={bidReviewOpen}
+                        onClick={() => setBidReviewOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors hz-focus-ring ${
+                          bidReviewOpen
+                            ? 'border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)]'
+                            : 'border-[var(--hz-advice-border)]/70 bg-[var(--hz-advice-bg)] text-[var(--hz-advice-text)] hover:border-[var(--hz-advice-border)]'
+                        }`}
+                      >
+                        {bidReviewOpen ? 'Hide Bid Review' : 'Review My Bids'}
+                      </button>
+                    )}
                   </div>
-                  <AuctionGrid
-                    auction={auction}
-                    dealer={effectiveDealer}
-                    fourColorDeck={fourColorDeck}
-                    compact
-                  />
+
+                  <div className="mx-auto max-w-sm">
+                    <AuctionGrid
+                      auction={auction}
+                      dealer={effectiveDealer}
+                      fourColorDeck={fourColorDeck}
+                      compact
+                    />
+                  </div>
+
+                  {canReviewBids && bidReviewOpen && (
+                    <div
+                      data-testid="inspector-bid-review-list"
+                      className="mt-2.5 space-y-1.5 border-t border-[var(--hz-border)] pt-2"
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--hz-text-muted)]">
+                        <span>Fair-Information Bid Review (Level {level})</span>
+                        <span>
+                          {auctionReview.filter((r) => r.isOptimal).length}/
+                          {auctionReview.length} Optimal
+                        </span>
+                      </div>
+                      {auctionReview.length === 0 ? (
+                        <p className="text-xs text-[var(--hz-text-muted)]">
+                          No bids to review for your seat on this deal.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {auctionReview.map((item, idx) => (
+                            <li
+                              key={`${item.auctionIndex}-${item.actualBid}`}
+                              data-testid={`inspector-bid-review-item-${idx}`}
+                              className="rounded-lg border border-[var(--hz-border)] bg-[var(--hz-surface)] px-2.5 py-1.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 font-semibold text-[var(--hz-text)]">
+                                  <span className="font-mono text-[10px] text-[var(--hz-text-muted)]">
+                                    #{idx + 1}
+                                  </span>
+                                  <span>
+                                    You bid{' '}
+                                    <strong>
+                                      {formatBidCallCompact(item.actualBid)}
+                                    </strong>
+                                  </span>
+                                  {!item.isOptimal && (
+                                    <span className="text-[11px] text-[var(--hz-text-secondary)]">
+                                      · Best:{' '}
+                                      <strong className="text-[var(--hz-highlight)]">
+                                        {formatBidCallCompact(item.recommendedBid)}
+                                      </strong>
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`rounded-full border px-2 py-0.25 text-[10px] font-bold ${gradeBadgeClass(
+                                    item.grade,
+                                  )}`}
+                                >
+                                  {item.grade}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-snug text-[var(--hz-text-secondary)]">
+                                {item.explanation}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

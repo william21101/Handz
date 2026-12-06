@@ -33,7 +33,7 @@ import { DummyPanel } from './DummyPanel';
 import { FactSheetPill } from './FactSheetPill';
 import { HandFan } from './HandFan';
 import { HandHistoryDrawer } from './HandHistoryDrawer';
-import { HelpOverlay } from './HelpOverlay';
+import { HelpOverlay, type HelpTab } from './HelpOverlay';
 import { LastTrickMiniPopup } from './LastTrickMiniPopup';
 import type { TeachingHelpContext } from './liveHelpEngine';
 import { PlayArena } from './PlayArena';
@@ -226,16 +226,38 @@ export function GameTable({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(Boolean(showHelp && teachingContext));
+  const [activePanel, setActivePanel] = useState<HelpTab | null>(
+    showHelp && teachingContext
+      ? effectiveAllowAdvice
+        ? 'advice'
+        : 'rules'
+      : null,
+  );
   const lastTeachingTitleRef = useRef<string | null>(teachingContext?.title ?? null);
 
   useEffect(() => {
     const nextTitle = teachingContext?.title ?? null;
     if (showHelp && nextTitle && nextTitle !== lastTeachingTitleRef.current) {
-      setHelpOpen(true);
+      setActivePanel(effectiveAllowAdvice ? 'advice' : 'rules');
     }
     lastTeachingTitleRef.current = nextTitle;
-  }, [showHelp, teachingContext?.title]);
+  }, [showHelp, teachingContext?.title, effectiveAllowAdvice]);
+
+  // Never keep Advice panel open if allowAdvice becomes false (e.g., Multiplayer)
+  useEffect(() => {
+    if (!effectiveAllowAdvice && activePanel === 'advice') {
+      setActivePanel('rules');
+    }
+  }, [effectiveAllowAdvice, activePanel]);
+
+  const handleToggleCoach = useCallback(() => {
+    if (!effectiveAllowAdvice) return;
+    setActivePanel((prev) => (prev === 'advice' ? null : 'advice'));
+  }, [effectiveAllowAdvice]);
+
+  const handleToggleRules = useCallback(() => {
+    setActivePanel((prev) => (prev === 'rules' ? null : 'rules'));
+  }, []);
   const [localToast, setLocalToast] = useState<{
     message: string;
     tone: ToastTone;
@@ -423,7 +445,9 @@ export function GameTable({
         !shortcutsOpen
       ) {
         e.preventDefault();
-        setHelpOpen((prev) => !prev);
+        setActivePanel((prev) =>
+          prev !== null ? null : effectiveAllowAdvice ? 'advice' : 'rules',
+        );
         return;
       }
 
@@ -573,6 +597,7 @@ export function GameTable({
     historyOpen,
     chatOpen,
     showHelp,
+    effectiveAllowAdvice,
     isTrickPaused,
     onSkipTrickPause,
     canControlDeal,
@@ -703,8 +728,11 @@ export function GameTable({
         onChangePrefs={onChangePrefs}
         onOpenAuctionHistory={() => setAuctionOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        helpOpen={showHelp ? helpOpen : undefined}
-        onToggleHelp={showHelp ? () => setHelpOpen((prev) => !prev) : undefined}
+        activePanel={showHelp ? activePanel : null}
+        onToggleCoach={
+          showHelp && effectiveAllowAdvice ? handleToggleCoach : undefined
+        }
+        onToggleRules={showHelp ? handleToggleRules : undefined}
         sessionScore={sessionScore}
         handHistoryCount={handHistory.length}
         onOpenHandHistory={() => setHistoryOpen(true)}
@@ -921,6 +949,12 @@ export function GameTable({
                     onMakeBid={(bid) => onMakeBid?.(bid)}
                     externalLevelRequest={externalLevelRequest}
                     onSelectedLevelChange={handleSelectedBidLevelChange}
+                    coachOpen={showHelp && effectiveAllowAdvice && activePanel === 'advice'}
+                    onToggleCoach={
+                      showHelp && effectiveAllowAdvice
+                        ? handleToggleCoach
+                        : undefined
+                    }
                   />
                 )}
 
@@ -943,6 +977,9 @@ export function GameTable({
                     completedTricks={view.completedTricks ?? null}
                     auction={view.auction}
                     dealer={view.dealer}
+                    level={view.level}
+                    vulnerability={view.vulnerability}
+                    allowAdvice={effectiveAllowAdvice}
                     dealShareUrl={dealShareUrl}
                     onReplayFromTrick={onReplayFromTrick}
                     seats={seats}
@@ -1112,16 +1149,18 @@ export function GameTable({
         </div>
       </main>
 
-      {/* On-Demand Help Panel (Dark Green Rules everywhere; Light Green Advice Solo-only) */}
+      {/* Floating AI Coach / Advice (Solo-only, Light Green) & Rules (Dark Green) Panel */}
       {showHelp && (
         <HelpOverlay
-          open={helpOpen}
+          open={activePanel !== null}
+          activeTab={activePanel ?? (effectiveAllowAdvice ? 'advice' : 'rules')}
+          onTabChange={(nextTab) => setActivePanel(nextTab)}
           view={view}
           seats={seats}
           fourColorDeck={prefs.fourColorDeck}
           allowAdvice={effectiveAllowAdvice}
           teachingContext={teachingContext}
-          onClose={() => setHelpOpen(false)}
+          onClose={() => setActivePanel(null)}
         />
       )}
 
@@ -1153,6 +1192,7 @@ export function GameTable({
         seats={seats}
         viewerSeat={view.viewerSeat}
         fourColorDeck={prefs.fourColorDeck}
+        allowAdvice={effectiveAllowAdvice}
         onClose={() => setHistoryOpen(false)}
       />
 

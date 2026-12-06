@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BookOpen, Eye } from 'lucide-react';
+import { BookOpen, Eye, Sparkles } from 'lucide-react';
 import {
   BID_LEVELS,
   BID_STRAIN_ORDER,
@@ -35,6 +35,9 @@ export interface BiddingDockProps {
   externalLevelRequest?: { level: BidLevel; seq: number } | null;
   /** Optional callback notifying parent of active level selection */
   onSelectedLevelChange?: (level: BidLevel) => void;
+  /** Solo-only AI Coach button rendered inside the Auction header (omit in Multiplayer) */
+  coachOpen?: boolean;
+  onToggleCoach?: () => void;
 }
 
 function AuctionCell({
@@ -89,6 +92,8 @@ export function BiddingDock({
   onMakeBid,
   externalLevelRequest = null,
   onSelectedLevelChange,
+  coachOpen = false,
+  onToggleCoach,
 }: BiddingDockProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const config = getLevelConfig(level);
@@ -243,21 +248,40 @@ export function BiddingDock({
           )}
         </div>
 
-        {config.showBiddingGuide && (
-          <button
-            type="button"
-            onClick={() => setGuideOpen((v) => !v)}
-            aria-expanded={guideOpen}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors hz-focus-ring ${
-              guideOpen
-                ? 'border-[var(--hz-border-strong)] bg-[var(--hz-accent)] text-[var(--hz-accent-text)]'
-                : 'border-[var(--hz-border)] text-[var(--hz-text-secondary)] hover:border-[var(--hz-border-strong)] hover:text-[var(--hz-text)]'
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            Guide
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onToggleCoach && (
+            <button
+              type="button"
+              onClick={onToggleCoach}
+              aria-expanded={coachOpen}
+              data-testid="bidding-dock-coach-btn"
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-colors hz-focus-ring ${
+                coachOpen
+                  ? 'border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)]'
+                  : 'border-[var(--hz-advice-border)]/75 bg-[var(--hz-advice-bg)] text-[var(--hz-advice-text)] hover:border-[var(--hz-advice-border)] hover:bg-[var(--hz-advice-badge-bg)] hover:text-[var(--hz-advice-badge-text)]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>AI Coach</span>
+            </button>
+          )}
+
+          {config.showBiddingGuide && (
+            <button
+              type="button"
+              onClick={() => setGuideOpen((v) => !v)}
+              aria-expanded={guideOpen}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors hz-focus-ring ${
+                guideOpen
+                  ? 'border-[var(--hz-border-strong)] bg-[var(--hz-accent)] text-[var(--hz-accent-text)]'
+                  : 'border-[var(--hz-border)] text-[var(--hz-text-secondary)] hover:border-[var(--hz-border-strong)] hover:text-[var(--hz-text)]'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Guide
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Optional Bridge Graduation (Level 10) Bidding Guide */}

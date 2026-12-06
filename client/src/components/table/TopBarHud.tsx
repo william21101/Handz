@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   FastForward,
   Gavel,
-  HelpCircle,
   Keyboard,
+  Lightbulb,
   ListChecks,
   MessageSquare,
   Moon,
   MousePointerClick,
   Palette,
   Settings2,
+  Sparkles,
   Sun,
   Volume2,
   VolumeX,
@@ -41,8 +43,12 @@ export interface TopBarHudProps {
   showChat?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
-  helpOpen?: boolean;
-  onToggleHelp?: () => void;
+  /** Active floating drawer panel ('advice' for Solo AI Coach/Advice, 'rules' for Rules) */
+  activePanel?: 'advice' | 'rules' | null;
+  /** Solo-only AI Coach / Advice button toggle (omit in Multiplayer) */
+  onToggleCoach?: () => void;
+  /** Rules button toggle (available in Solo & Multiplayer) */
+  onToggleRules?: () => void;
   onExit?: () => void;
   headerExtra?: ReactNode;
 }
@@ -93,8 +99,9 @@ export function TopBarHud({
   showChat = false,
   unreadChatCount = 0,
   onToggleChat,
-  helpOpen = false,
-  onToggleHelp,
+  activePanel = null,
+  onToggleCoach,
+  onToggleRules,
   onExit,
   headerExtra,
 }: TopBarHudProps) {
@@ -137,6 +144,12 @@ export function TopBarHud({
   const hasSessionScore = Boolean(sessionScore && sessionScore.handsPlayed > 0);
   const showHistoryFallback =
     !hasSessionScore && handHistoryCount > 0 && Boolean(onOpenHandHistory);
+
+  const isAiBiddingCoachActive =
+    view.level >= 2 &&
+    (view.phase === 'bidding' || view.phase === 'choose_strain');
+  const coachOpen = activePanel === 'advice';
+  const rulesOpen = activePanel === 'rules';
 
   return (
     <header className="relative z-30 w-full shrink-0 border-b border-[var(--hz-border)] bg-[var(--hz-bg)]">
@@ -307,22 +320,55 @@ export function TopBarHud({
             </button>
           )}
 
-          {onToggleHelp && (
+          {onToggleCoach && (
             <button
               type="button"
-              onClick={onToggleHelp}
-              data-testid="toggle-help-btn"
-              aria-expanded={helpOpen}
-              aria-label="Help — Rules and Advice"
-              title="Help (H)"
-              className={`inline-flex h-7 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold transition-colors sm:h-8 sm:px-2.5 hz-focus-ring ${
-                helpOpen
-                  ? 'border-[var(--hz-rule-border)] bg-[var(--hz-rule-badge-bg)] text-[var(--hz-rule-badge-text)]'
-                  : 'border-[var(--hz-rule-border)]/45 bg-[var(--hz-rule-bg)] text-[var(--hz-rule-text)] hover:border-[var(--hz-rule-border)] hover:bg-[var(--hz-rule-badge-bg)] hover:text-[var(--hz-rule-badge-text)]'
+              onClick={onToggleCoach}
+              data-testid="toggle-coach-btn"
+              aria-expanded={coachOpen}
+              aria-label={
+                isAiBiddingCoachActive
+                  ? 'AI Bidding Coach'
+                  : 'Solo Advice'
+              }
+              title={
+                isAiBiddingCoachActive
+                  ? 'AI Bidding Coach (H)'
+                  : 'Solo Advice (H)'
+              }
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-bold transition-colors sm:h-8 sm:px-2.5 sm:text-xs hz-focus-ring ${
+                coachOpen
+                  ? 'border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)] shadow-xs'
+                  : 'border-[var(--hz-advice-border)]/75 bg-[var(--hz-advice-bg)] text-[var(--hz-advice-text)] hover:border-[var(--hz-advice-border)] hover:bg-[var(--hz-advice-badge-bg)] hover:text-[var(--hz-advice-badge-text)]'
               }`}
             >
-              <HelpCircle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-              <span className="hidden sm:inline">Help</span>
+              {isAiBiddingCoachActive ? (
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="whitespace-nowrap">
+                {isAiBiddingCoachActive ? 'AI Coach' : 'Advice'}
+              </span>
+            </button>
+          )}
+
+          {onToggleRules && (
+            <button
+              type="button"
+              onClick={onToggleRules}
+              data-testid="toggle-rules-btn"
+              aria-expanded={rulesOpen}
+              aria-label="Game Rules"
+              title="Game Rules"
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-bold transition-colors sm:h-8 sm:px-2.5 sm:text-xs hz-focus-ring ${
+                rulesOpen
+                  ? 'border-[var(--hz-rule-border)] bg-[var(--hz-rule-badge-bg)] text-[var(--hz-rule-badge-text)] shadow-xs'
+                  : 'border-[var(--hz-rule-border)]/50 bg-[var(--hz-rule-bg)] text-[var(--hz-rule-text)] hover:border-[var(--hz-rule-border)] hover:bg-[var(--hz-rule-badge-bg)] hover:text-[var(--hz-rule-badge-text)]'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">Rules</span>
             </button>
           )}
 

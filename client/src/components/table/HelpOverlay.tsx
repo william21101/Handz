@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Lightbulb, X } from 'lucide-react';
+import { BookOpen, Lightbulb, Sparkles, X } from 'lucide-react';
 import {
   getLevelConfig,
   type SanitizedGameView,
@@ -7,6 +7,7 @@ import {
   type SeatInfo,
 } from '@handz/shared';
 import { SuitIcon } from '../cards/SuitIcon';
+import { BiddingCoachPanel } from './BiddingCoachPanel';
 import {
   CARD_RANK_ORDER,
   getRulesForView,
@@ -14,17 +15,20 @@ import {
   type TeachingHelpContext,
 } from './liveHelpEngine';
 
+export type HelpTab = 'advice' | 'rules';
+
 export interface HelpOverlayProps {
   open: boolean;
   view: SanitizedGameView;
   seats: Record<Seat, SeatInfo>;
   fourColorDeck: boolean;
   allowAdvice: boolean;
+  /** Optional controlled active tab ('advice' or 'rules') driven by top-bar AI Coach / Rules buttons */
+  activeTab?: HelpTab;
+  onTabChange?: (tab: HelpTab) => void;
   teachingContext?: TeachingHelpContext | null;
   onClose: () => void;
 }
-
-type HelpTab = 'advice' | 'rules';
 
 function CardRankStrip() {
   return (
@@ -96,19 +100,33 @@ export function HelpOverlay({
   seats,
   fourColorDeck,
   allowAdvice,
+  activeTab: controlledTab,
+  onTabChange,
   teachingContext = null,
   onClose,
 }: HelpOverlayProps) {
-  const [activeTab, setActiveTab] = useState<HelpTab>(
-    allowAdvice ? 'advice' : 'rules',
+  const [internalTab, setInternalTab] = useState<HelpTab>(
+    controlledTab ?? (allowAdvice ? 'advice' : 'rules'),
   );
 
-  // Default to Advice when opened in Solo, and always force Rules when advice is disallowed.
+  // Sync internal tab when opened or controlled tab changes; always force Rules when advice is disallowed.
   useEffect(() => {
-    if (open) {
-      setActiveTab(allowAdvice ? 'advice' : 'rules');
+    if (!allowAdvice) {
+      setInternalTab('rules');
+      return;
     }
-  }, [open, allowAdvice]);
+    if (controlledTab) {
+      setInternalTab(controlledTab);
+    } else if (open) {
+      setInternalTab('advice');
+    }
+  }, [open, allowAdvice, controlledTab]);
+
+  const setActiveTab = (next: HelpTab) => {
+    const safeNext: HelpTab = allowAdvice ? next : 'rules';
+    setInternalTab(safeNext);
+    onTabChange?.(safeNext);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -122,14 +140,22 @@ export function HelpOverlay({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  const effectiveTab: HelpTab = allowAdvice ? activeTab : 'rules';
+  const effectiveTab: HelpTab = allowAdvice
+    ? (controlledTab ?? internalTab)
+    : 'rules';
 
   const ruleItems = useMemo(() => getRulesForView(view), [view]);
 
+  const showBiddingCoach =
+    allowAdvice &&
+    view.level >= 2 &&
+    (view.phase === 'bidding' || view.phase === 'choose_strain');
+
   // Never compute or surface Advice when allowAdvice is false (Multiplayer).
   const adviceItems = useMemo(
-    () => (allowAdvice ? getSoloAdviceForView(view, seats) : []),
-    [allowAdvice, view, seats],
+    () =>
+      allowAdvice && !showBiddingCoach ? getSoloAdviceForView(view, seats) : [],
+    [allowAdvice, showBiddingCoach, view, seats],
   );
 
   if (!open) return null;
@@ -145,10 +171,17 @@ export function HelpOverlay({
     ? (teachingContext?.adviceNotes?.filter(Boolean) ?? [])
     : [];
 
+  const headerTitle =
+    effectiveTab === 'rules'
+      ? 'Rules'
+      : showBiddingCoach
+        ? 'AI Bidding Coach'
+        : 'Solo Advice';
+
   return (
     <aside
       role="region"
-      aria-label={allowAdvice ? 'Help — Rules and Advice' : 'Rules'}
+      aria-label={headerTitle}
       data-testid="help-overlay"
       className="hz-toast-enter fixed inset-x-3 bottom-3 z-40 flex max-h-[min(70dvh,calc(100dvh-5.5rem))] flex-col overflow-hidden rounded-xl border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface-elevated)] shadow-[var(--hz-sheet-shadow)] sm:inset-x-auto sm:bottom-auto sm:top-[4.25rem] sm:right-4 sm:w-[340px] sm:max-h-[calc(100dvh-14.5rem)]"
     >
@@ -157,15 +190,18 @@ export function HelpOverlay({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              {allowAdvice ? (
-                <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
-                  Help
-                </h2>
-              ) : (
+              {effectiveTab === 'rules' ? (
                 <div className="flex items-center gap-1.5">
                   <RuleBadge />
                   <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
                     Rules
+                  </h2>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <AdviceBadge label={showBiddingCoach ? 'AI COACH' : 'ADVICE'} />
+                  <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
+                    {showBiddingCoach ? 'Bidding Coach' : 'Advice'}
                   </h2>
                 </div>
               )}
@@ -198,12 +234,12 @@ export function HelpOverlay({
           </button>
         </div>
 
-        {/* Solo-only segmented Advice (Light Green) / Rules (Dark Green) tabs + color legend */}
+        {/* Solo-only segmented AI Coach/Advice (Light Green) vs Rules (Dark Green) switcher */}
         {allowAdvice && (
-          <div className="mt-2.5 space-y-1.5">
+          <div className="mt-2.5">
             <div
               role="tablist"
-              aria-label="Help sections"
+              aria-label="Coach and rules sections"
               className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--hz-surface-subtle)] p-1"
             >
               <button
@@ -218,8 +254,12 @@ export function HelpOverlay({
                     : 'border border-transparent text-[var(--hz-text-secondary)] hover:text-[var(--hz-text)]'
                 }`}
               >
-                <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Advice</span>
+                {showBiddingCoach ? (
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{showBiddingCoach ? 'AI Coach' : 'Advice'}</span>
               </button>
 
               <button
@@ -237,23 +277,6 @@ export function HelpOverlay({
                 <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Rules</span>
               </button>
-            </div>
-
-            <div className="flex items-center justify-between px-0.5 text-[10px] font-medium text-[var(--hz-text-muted)]">
-              <span className="inline-flex items-center gap-1">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 rounded-full border border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)]"
-                />
-                Light Green = Solo Advice
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 rounded-full bg-[var(--hz-rule-badge-bg)]"
-                />
-                Dark Green = Rules
-              </span>
             </div>
           </div>
         )}
@@ -304,22 +327,26 @@ export function HelpOverlay({
               </div>
             )}
 
-            {adviceItems.map((item) => (
-              <article
-                key={item.id}
-                data-testid="help-advice-card"
-                data-help-kind="advice"
-                className="rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] p-2.5 text-[var(--hz-advice-text)]"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <AdviceBadge />
-                  <h3 className="text-xs font-bold leading-snug">
-                    {item.title}
-                  </h3>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed">{item.body}</p>
-              </article>
-            ))}
+            {showBiddingCoach ? (
+              <BiddingCoachPanel view={view} fourColorDeck={fourColorDeck} />
+            ) : (
+              adviceItems.map((item) => (
+                <article
+                  key={item.id}
+                  data-testid="help-advice-card"
+                  data-help-kind="advice"
+                  className="rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] p-2.5 text-[var(--hz-advice-text)]"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <AdviceBadge />
+                    <h3 className="text-xs font-bold leading-snug">
+                      {item.title}
+                    </h3>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed">{item.body}</p>
+                </article>
+              ))
+            )}
           </div>
         )}
 

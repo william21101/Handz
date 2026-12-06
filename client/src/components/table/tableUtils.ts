@@ -19,6 +19,7 @@ import {
   type Strain,
   type Suit,
   type TrickPlay,
+  type Vulnerability,
 } from '@handz/shared';
 
 export { cardKey, getSuitDisplayOrder, partnerOf };
@@ -50,6 +51,7 @@ export interface HandHistoryEntry {
   seed: number;
   mode: GameMode;
   level: HandzLevel;
+  vulnerability?: Vulnerability;
   dealer: Seat;
   auction: BidEntry[];
   score: HandScore;

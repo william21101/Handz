@@ -6,8 +6,10 @@ import type {
   Card,
   CompletedTrick,
   HandScore,
+  HandzLevel,
   Seat,
   SeatInfo,
+  Vulnerability,
 } from '@handz/shared';
 import { SuitIcon } from '../cards/SuitIcon';
 import { DealInspectorModal } from './DealInspectorModal';
@@ -19,6 +21,9 @@ export interface ScoringSheetProps {
   completedTricks?: CompletedTrick[] | null;
   auction?: BidEntry[];
   dealer?: Seat;
+  level?: HandzLevel;
+  vulnerability?: Vulnerability;
+  allowAdvice?: boolean;
   dealShareUrl?: string | null;
   onReplayFromTrick?: (trickIndex: number) => void;
   seats: Record<Seat, SeatInfo>;
@@ -38,6 +43,9 @@ export function ScoringSheet({
   completedTricks = null,
   auction,
   dealer,
+  level,
+  vulnerability = 'none',
+  allowAdvice = true,
   dealShareUrl = null,
   onReplayFromTrick,
   seats,
@@ -220,6 +228,10 @@ export function ScoringSheet({
           completedTricks={completedTricks ?? []}
           auction={auction}
           dealer={dealer}
+          level={level}
+          vulnerability={vulnerability}
+          viewerSeat={viewerSeat}
+          allowAdvice={allowAdvice}
           dealShareUrl={dealShareUrl}
           onReplayFromTrick={onReplayFromTrick}
           seats={seats}

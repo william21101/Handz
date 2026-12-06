@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type {
   Card,
   FactSheetEntry,
@@ -518,30 +518,55 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(screen.queryByTestId('help-overlay')).toBeNull();
   });
 
-  it('integrates TopBarHud Help button, ShortcutsModal Level 9 & H shortcut, and TutorialCoach unified green styling', () => {
-    const onToggleHelp = vi.fn();
-    render(
+  it('integrates direct AI Coach / Advice and Rules TopBarHud buttons (with no Help button), ShortcutsModal, and TutorialCoach', () => {
+    const onToggleCoach = vi.fn();
+    const onToggleRules = vi.fn();
+    const { rerender: rerenderHud } = render(
       <TopBarHud
-        view={makeView()}
+        view={makeView({ level: 10, phase: 'bidding', contract: null })}
         prefs={DEFAULT_UI_PREFERENCES}
         onChangePrefs={() => {}}
-        helpOpen
-        onToggleHelp={onToggleHelp}
+        activePanel="advice"
+        onToggleCoach={onToggleCoach}
+        onToggleRules={onToggleRules}
       />,
     );
 
-    const helpBtn = screen.getByTestId('toggle-help-btn');
-    expect(helpBtn.getAttribute('aria-expanded')).toBe('true');
-    expect(helpBtn.getAttribute('title')).toBe('Help (H)');
-    fireEvent.click(helpBtn);
-    expect(onToggleHelp).toHaveBeenCalledTimes(1);
+    // Generic Help button is completely removed
+    expect(screen.queryByTestId('toggle-help-btn')).toBeNull();
+
+    // Direct AI Coach (Light Green) & Rules (Dark Green) pills are immediately visible
+    const coachBtn = screen.getByTestId('toggle-coach-btn');
+    expect(coachBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(coachBtn.textContent).toContain('AI Coach');
+    fireEvent.click(coachBtn);
+    expect(onToggleCoach).toHaveBeenCalledTimes(1);
+
+    const rulesBtn = screen.getByTestId('toggle-rules-btn');
+    expect(rulesBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(rulesBtn.textContent).toContain('Rules');
+    fireEvent.click(rulesBtn);
+    expect(onToggleRules).toHaveBeenCalledTimes(1);
+
+    // During trick play, Light Green button says "Advice"; when omitted (Multiplayer), only Rules appears
+    rerenderHud(
+      <TopBarHud
+        view={makeView({ level: 1, phase: 'playing' })}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        activePanel="rules"
+        onToggleRules={onToggleRules}
+      />,
+    );
+    expect(screen.queryByTestId('toggle-coach-btn')).toBeNull();
+    expect(screen.getByTestId('toggle-rules-btn').getAttribute('aria-expanded')).toBe('true');
 
     cleanup();
 
     render(<ShortcutsModal open onClose={() => {}} />);
     const shortcutsText = screen.getByTestId('shortcuts-modal').textContent ?? '';
     expect(shortcutsText).toContain('Reveal (Level 9)');
-    expect(shortcutsText).toContain('Toggle Help (Rules & Advice)');
+    expect(shortcutsText).toContain('Toggle AI Coach / Rules');
 
     cleanup();
 
@@ -589,5 +614,196 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(lesson6.steps[1]!.view.legalBids).toContain('X');
     expect(lesson7.steps[0]!.view.level).toBe(9);
     expect(lesson7.steps[0]!.view.legalBids).toContain('R');
+  });
+
+  it('renders non-spoiling Solo BiddingCoachPanel on Levels 2–10, reveals on click, supports Why-not & Q&A, resets on auction advance, and is strictly omitted in Multiplayer', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        candidateBid?: string;
+        question?: string;
+      };
+      return new Response(
+        JSON.stringify({
+          analysis: { recommendedCall: '4S' },
+          comparison: body.candidateBid
+            ? {
+                candidateBid: body.candidateBid,
+                isLegal: true,
+                matchesRecommendation: false,
+                verdict: 'underbid',
+                headline: 'Passing misses Game.',
+                explanation: 'With 25 combined HCP and 8 Spades, bid 4♠.',
+                keyDifferences: [],
+              }
+            : undefined,
+          narration: {
+            headline: 'Bid 4♠ — 25 combined HCP and an 8-card Spade fit.',
+            explanation:
+              'Your 14 HCP plus partner’s 11 HCP reaches Game cleanly in Spades.',
+            keyPoints: ['25 combined HCP.', '8-card Spade fit.'],
+            alternativeNote: body.candidateBid
+              ? `Skipping 4♠ for ${body.candidateBid} leaves Game bonus behind.`
+              : undefined,
+            answerToQuestion: body.question
+              ? 'Bid 4♠ because an 8-card major fit scores Game in 10 tricks.'
+              : undefined,
+          },
+          source: 'gemini_grounded',
+          cached: false,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    try {
+      // 1. Level 2: shows Honors (no HCP!) and non-spoiling Analyze My Bid button
+      const level2View = makeView({
+        level: 2,
+        phase: 'bidding',
+        contract: null,
+        dummySeat: null,
+        dummyHand: null,
+        dummyRevealed: false,
+        currentTrick: [],
+        legalCards: [],
+        legalBids: ['P', '1', '2', '3', '4', '5', '6', '7'],
+        yourHand: [
+          card('S', 14), card('S', 13), card('S', 11), card('S', 9), card('S', 2),
+          card('H', 12), card('H', 10), card('H', 4),
+          card('D', 8), card('D', 5), card('D', 2),
+          card('C', 7), card('C', 3),
+        ],
+        factSheets: {
+          N: makeFactSheet({ S: 3, H: 3, D: 4, C: 3 }, null),
+          E: makeFactSheet({ S: 2, H: 4, D: 3, C: 4 }, null),
+          S: makeFactSheet({ S: 5, H: 3, D: 3, C: 2 }, null),
+          W: makeFactSheet({ S: 3, H: 3, D: 3, C: 4 }, null),
+        },
+      });
+
+      const { rerender } = render(
+        <HelpOverlay
+          open
+          view={level2View}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice
+          onClose={() => {}}
+        />,
+      );
+
+      expect(screen.getByTestId('bidding-coach-panel')).toBeTruthy();
+      expect(screen.getByTestId('bidding-coach-panel').textContent).toContain('5 Honors');
+      expect(screen.getByTestId('bidding-coach-panel').textContent).not.toMatch(/\bHCP\b/);
+      expect(screen.getByTestId('coach-analyze-btn')).toBeTruthy();
+      expect(screen.queryByTestId('coach-recommendation-card')).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 2. Level 5 with 25 combined HCP & 8-card Spade fit -> click Analyze My Bid -> upgrades to Verified Coach
+      const level5View = makeView({
+        level: 5,
+        phase: 'bidding',
+        contract: null,
+        dummySeat: null,
+        dummyHand: null,
+        dummyRevealed: false,
+        currentTrick: [],
+        legalCards: [],
+        legalBids: ['P', '1C', '1D', '1H', '1S', '1NT', '2S', '3S', '3NT', '4S'],
+        auction: [{ seat: 'W', bid: 'P' }],
+        yourHand: [
+          card('S', 14), card('S', 13), card('S', 12), card('S', 4),
+          card('H', 13), card('H', 12), card('H', 3),
+          card('D', 9), card('D', 6), card('D', 4),
+          card('C', 8), card('C', 5), card('C', 2),
+        ],
+        factSheets: {
+          N: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 11),
+          E: makeFactSheet({ S: 2, H: 4, D: 3, C: 4 }, 8),
+          S: makeFactSheet({ S: 4, H: 3, D: 3, C: 3 }, 14),
+          W: makeFactSheet({ S: 3, H: 3, D: 4, C: 3 }, 7),
+        },
+      });
+
+      rerender(
+        <HelpOverlay
+          open
+          view={level5View}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice
+          onClose={() => {}}
+        />,
+      );
+
+      expect(screen.getByTestId('coach-auction-decoded').textContent).toContain('W:');
+      expect(screen.queryByTestId('coach-recommendation-card')).toBeNull();
+
+      fireEvent.click(screen.getByTestId('coach-analyze-btn'));
+      expect(screen.getByTestId('coach-recommended-bid').textContent).toContain('4♠');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('coach-source-badge').textContent).toContain(
+          'Verified Coach',
+        );
+      });
+
+      // Click "Why not Pass?" chip
+      fireEvent.click(screen.getByTestId('coach-why-not-P'));
+      await waitFor(() => {
+        expect(screen.getByTestId('coach-comparison-result').textContent).toContain(
+          'leaves Game bonus behind',
+        );
+      });
+
+      // Ask a natural-language question
+      fireEvent.change(screen.getByTestId('coach-question-input'), {
+        target: { value: 'Why 4S instead of 3NT?' },
+      });
+      fireEvent.click(screen.getByTestId('coach-question-submit'));
+      await waitFor(() => {
+        expect(screen.getByTestId('coach-qa-answer').textContent).toContain(
+          '8-card major fit scores Game',
+        );
+      });
+
+      // Advancing auction resets back to non-spoiling hidden state
+      rerender(
+        <HelpOverlay
+          open
+          view={{
+            ...level5View,
+            auction: [
+              { seat: 'W', bid: 'P' },
+              { seat: 'N', bid: '1S' },
+              { seat: 'E', bid: 'P' },
+            ],
+            highestBid: { seat: 'N', level: 1, strain: 'S', doubled: 'none' },
+          }}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice
+          onClose={() => {}}
+        />,
+      );
+      expect(screen.queryByTestId('coach-recommendation-card')).toBeNull();
+      expect(screen.getByTestId('coach-analyze-btn')).toBeTruthy();
+
+      // 3. Multiplayer (allowAdvice={false}): BiddingCoachPanel MUST NEVER render
+      rerender(
+        <HelpOverlay
+          open
+          view={level5View}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice={false}
+          onClose={() => {}}
+        />,
+      );
+      expect(screen.queryByTestId('bidding-coach-panel')).toBeNull();
+      expect(screen.queryByTestId('coach-analyze-btn')).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
