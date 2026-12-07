@@ -198,85 +198,165 @@ describe('HelpOverlay & liveHelpEngine', () => {
     ).toContain('♣ < ♦ < ♥ < ♠ < NT');
   });
 
-  it('renders Light Green Solo Advice by default for playing phase (following suit, void ruffing, leading, live void alert)', () => {
-    // 1. Following suit in 4th seat when opponent leads with J♥ -> win cheaply with A♥ + Level 1 live void alert (West 0 Hearts)
-    const followView = makeView({
-      level: 1,
-      phase: 'playing',
-      legalCards: [card('H', 14), card('H', 6)],
+  it('renders non-spoiling Solo PlayCoachPanel across playing phases (Level 1 live voids, 2nd hand low, finesses, Why-not & Q&A) and resets cleanly', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        candidateCard?: Card;
+        question?: string;
+      };
+      return new Response(
+        JSON.stringify({
+          analysis: {
+            phase: 'playing',
+            level: 1,
+            canAct: true,
+            role: 'declarer',
+            activeSeat: 'S',
+            trickNumber: 1,
+            trickPosition: 4,
+            planSummary: {
+              contractText: '3♠ by South',
+              strain: 'S',
+              trumpSuit: 'S',
+              role: 'declarer',
+              activeSeat: 'S',
+              trickNumber: 1,
+              trickPosition: 4,
+              ourTricks: 0,
+              theirTricks: 0,
+              goalTricks: 9,
+              tricksNeeded: 9,
+              remainingTricks: 13,
+              opponentsTrumpsOut: 5,
+              knownVoids: [{ seat: 'W', suit: 'H' }],
+              sureWinners: 4,
+              finesseOpportunities: [],
+              partnerBidSuit: null,
+              partnerFirstLeadSuit: null,
+              currentTrickSummary: '4th seat — West led 10♥; East winning with J♥',
+            },
+            recommendedCard: card('H', 14),
+            equivalentCards: [card('H', 14)],
+            ruleTag: 'fourth_hand_win_cheaply',
+            principleLabel: '4th Hand Cheap Win',
+            confidence: 'tactical_rule',
+            endgameSummary: null,
+            headline: 'Win cheaply in 4th seat — play A♥',
+            explanation: 'You play last to this trick, so A♥ wins cleanly.',
+            keyPoints: ['In 4th seat, win as cheaply as possible.'],
+            alternativeCards: [card('H', 6)],
+            forbiddenConcepts: ['HCP'],
+            allowedCardsInFacts: ['A♥', '6♥'],
+          },
+          comparison: body.candidateCard
+            ? {
+                candidateCard: body.candidateCard,
+                recommendedCard: card('H', 14),
+                verdict: 'blunder',
+                headline: '6♥ gives away a trick you can win',
+                explanation: 'Playing 6♥ concedes a trick A♥ wins cleanly.',
+              }
+            : undefined,
+          narration: {
+            headline: 'Win cheaply in 4th seat — play A♥',
+            explanation: 'Since you play last, A♥ beats East’s J♥ right now.',
+            keyPoints: ['Play A♥ in 4th seat to capture the trick.'],
+            alternativeNote: body.candidateCard
+              ? 'Ducking with 6♥ concedes a trick you can win.'
+              : undefined,
+            answerToQuestion: body.question
+              ? 'Play A♥ because you are last to play in 4th seat.'
+              : undefined,
+          },
+          source: 'gemini_grounded',
+          cached: false,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
     });
-    const { rerender } = render(
-      <HelpOverlay
-        open
-        view={followView}
-        seats={SEATS}
-        fourColorDeck={false}
-        allowAdvice
-        onClose={() => {}}
-      />,
-    );
 
-    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
-    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
-    expect(screen.queryByTestId('help-rules-panel')).toBeNull();
-    const adviceCards = screen.getAllByTestId('help-advice-card');
-    expect(adviceCards.length).toBeGreaterThanOrEqual(2);
-    for (const el of adviceCards) {
-      expect(el.getAttribute('data-help-kind')).toBe('advice');
+    try {
+      // 1. Level 1 playing phase: non-spoiling PlayPlanSummary + live void pill, 0 fetches before click
+      const followView = makeView({
+        level: 1,
+        phase: 'playing',
+        legalCards: [card('H', 14), card('H', 6)],
+      });
+      const { rerender } = render(
+        <HelpOverlay
+          open
+          view={followView}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice
+          onClose={() => {}}
+        />,
+      );
+
+      expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+      expect(screen.queryByTestId('help-rules-tab')).toBeNull();
+      expect(screen.queryByTestId('help-rules-panel')).toBeNull();
+      expect(screen.getByTestId('play-coach-panel')).toBeTruthy();
+      expect(screen.getByTestId('play-plan-summary').textContent).toContain('West void');
+      expect(screen.getByTestId('play-coach-analyze-btn')).toBeTruthy();
+      expect(screen.queryByTestId('play-coach-recommendation-card')).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Click Analyze My Play -> reveals A♥ and upgrades to Verified Coach
+      fireEvent.click(screen.getByTestId('play-coach-analyze-btn'));
+      expect(screen.getByTestId('play-coach-recommended-card').textContent).toContain('A');
+      await waitFor(() => {
+        expect(screen.getByTestId('play-coach-source-badge').textContent).toContain(
+          'Verified Coach',
+        );
+      });
+
+      // Click "Why not 6♥?" chip
+      fireEvent.click(screen.getByTestId('play-coach-why-not-H6'));
+      await waitFor(() => {
+        expect(screen.getByTestId('play-coach-alt-comparison').textContent).toContain(
+          'Ducking with 6♥',
+        );
+      });
+
+      // Ask follow-up question
+      fireEvent.change(screen.getByTestId('play-coach-question-input'), {
+        target: { value: 'Why play A♥ here?' },
+      });
+      fireEvent.click(screen.getByTestId('play-coach-question-submit'));
+      await waitFor(() => {
+        expect(screen.getByTestId('play-coach-qa-answer').textContent).toContain(
+          'last to play in 4th seat',
+        );
+      });
+
+      // 2. Advancing to a new trick resets reveal state cleanly and shows 2nd Hand Low!
+      const secondHandView = makeView({
+        level: 6,
+        phase: 'playing',
+        contract: { level: 4, strain: 'H', declarer: 'W', doubled: 'none', vulnerable: false },
+        dummySeat: 'E',
+        yourHand: [card('S', 13), card('S', 8), card('S', 3), card('C', 4)],
+        legalCards: [card('S', 13), card('S', 8), card('S', 3)],
+        currentTrick: [{ seat: 'W', card: card('S', 4) }],
+        completedTricksCount: 2,
+      });
+      rerender(
+        <HelpOverlay
+          open
+          view={secondHandView}
+          seats={SEATS}
+          fourColorDeck={false}
+          allowAdvice
+          onClose={() => {}}
+        />,
+      );
+
+      expect(screen.queryByTestId('play-coach-recommendation-card')).toBeNull();
+      expect(screen.getByTestId('play-plan-summary').textContent).toContain('2nd Seat');
+    } finally {
+      fetchSpy.mockRestore();
     }
-    const followText = screen.getByTestId('help-advice-panel').textContent ?? '';
-    expect(followText).toContain('A♥');
-    expect(followText).toContain('West has 0 Hearts');
-
-    // 2. Void in Diamonds with Spades trump -> suggests ruffing with 6♠
-    const voidRuffView = makeView({
-      level: 3,
-      phase: 'playing',
-      contract: { level: 3, strain: 'S', declarer: 'S', doubled: 'none', vulnerable: false },
-      yourHand: [card('S', 12), card('S', 6), card('C', 8), card('C', 4)],
-      legalCards: [card('S', 12), card('S', 6), card('C', 8), card('C', 4)],
-      currentTrick: [
-        { seat: 'W', card: card('D', 13) },
-        { seat: 'N', card: card('D', 3) },
-        { seat: 'E', card: card('D', 7) },
-      ],
-    });
-    rerender(
-      <HelpOverlay
-        open
-        view={voidRuffView}
-        seats={SEATS}
-        fourColorDeck={false}
-        allowAdvice
-        onClose={() => {}}
-      />,
-    );
-    const ruffText = screen.getByTestId('help-advice-panel').textContent ?? '';
-    expect(ruffText).toContain('Void in Diamonds');
-    expect(ruffText).toContain('ruff with 6♠');
-
-    // 3. Leading a fresh trick with opponent trumps out -> suggests drawing trumps
-    const leadView = makeView({
-      level: 4,
-      phase: 'playing',
-      currentTrick: [],
-      yourHand: [card('S', 14), card('S', 13), card('H', 14), card('D', 4)],
-      dummyHand: [card('S', 12), card('S', 7), card('C', 5), card('D', 2)],
-      legalCards: [card('S', 14), card('S', 13), card('H', 14), card('D', 4)],
-    });
-    rerender(
-      <HelpOverlay
-        open
-        view={leadView}
-        seats={SEATS}
-        fourColorDeck={false}
-        allowAdvice
-        onClose={() => {}}
-      />,
-    );
-    const leadText = screen.getByTestId('help-advice-panel').textContent ?? '';
-    expect(leadText).toContain('drawing Spades');
-    expect(leadText).toContain('A♥');
   });
 
   it('produces accurate deterministic Solo Advice for bidding, choose_strain, and scored phases', () => {
@@ -455,6 +535,7 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(screen.queryByTestId('help-rules-tab')).toBeNull();
     expect(screen.queryByTestId('help-advice-card')).toBeNull();
     expect(screen.queryByTestId('help-advice-panel')).toBeNull();
+    expect(screen.queryByTestId('play-coach-panel')).toBeNull();
     expect(document.querySelectorAll('[data-help-kind="advice"]')).toHaveLength(0);
     expect(screen.queryByText(/Secret solo tip/)).toBeNull();
 
@@ -595,7 +676,19 @@ describe('HelpOverlay & liveHelpEngine', () => {
     fireEvent.click(rulesBtn);
     expect(onToggleRules).toHaveBeenCalledTimes(1);
 
-    // During trick play, Light Green button says "Advice"; when omitted (Multiplayer), only Rules appears
+    // During trick play in Solo, Light Green button says "AI Coach"; when omitted (Multiplayer), only Rules appears
+    rerenderHud(
+      <TopBarHud
+        view={makeView({ level: 1, phase: 'playing' })}
+        prefs={DEFAULT_UI_PREFERENCES}
+        onChangePrefs={() => {}}
+        activePanel="advice"
+        onToggleCoach={onToggleCoach}
+        onToggleRules={onToggleRules}
+      />,
+    );
+    expect(screen.getByTestId('toggle-coach-btn').textContent).toContain('AI Coach');
+
     rerenderHud(
       <TopBarHud
         view={makeView({ level: 1, phase: 'playing' })}

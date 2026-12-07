@@ -8,6 +8,7 @@ import {
 } from '@handz/shared';
 import { SuitIcon } from '../cards/SuitIcon';
 import { BiddingCoachPanel } from './BiddingCoachPanel';
+import { PlayCoachPanel } from './PlayCoachPanel';
 import {
   CARD_RANK_ORDER,
   getRulesForView,
@@ -128,11 +129,15 @@ export function HelpOverlay({
     view.level >= 2 &&
     (view.phase === 'bidding' || view.phase === 'choose_strain');
 
+  const showPlayCoach = allowAdvice && view.phase === 'playing';
+
   // Never compute or surface Advice when allowAdvice is false (Multiplayer).
   const adviceItems = useMemo(
     () =>
-      allowAdvice && !showBiddingCoach ? getSoloAdviceForView(view, seats) : [],
-    [allowAdvice, showBiddingCoach, view, seats],
+      allowAdvice && !showBiddingCoach && !showPlayCoach
+        ? getSoloAdviceForView(view, seats)
+        : [],
+    [allowAdvice, showBiddingCoach, showPlayCoach, view, seats],
   );
 
   if (!open) return null;
@@ -153,7 +158,9 @@ export function HelpOverlay({
       ? 'Rules'
       : showBiddingCoach
         ? 'AI Bidding Coach'
-        : 'Solo Advice';
+        : showPlayCoach
+          ? 'AI Play Coach'
+          : 'Solo Advice';
 
   return (
     <>
@@ -193,9 +200,19 @@ export function HelpOverlay({
                   </div>
                 ) : (
                   <div className="flex items-center gap-1.5">
-                    <AdviceBadge label={showBiddingCoach ? 'AI COACH' : 'ADVICE'} />
+                    <AdviceBadge
+                      label={
+                        showBiddingCoach || showPlayCoach
+                          ? 'AI COACH'
+                          : 'ADVICE'
+                      }
+                    />
                     <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
-                      {showBiddingCoach ? 'Bidding Coach' : 'Advice'}
+                      {showBiddingCoach
+                        ? 'Bidding Coach'
+                        : showPlayCoach
+                          ? 'Play Coach'
+                          : 'Advice'}
                     </h2>
                   </div>
                 )}
@@ -234,7 +251,13 @@ export function HelpOverlay({
           {/* Solo Advice Panel — STRICTLY gated on allowAdvice */}
           {allowAdvice && effectiveTab === 'advice' && (
             <section
-              aria-label={showBiddingCoach ? 'AI Bidding Coach' : 'Solo Advice'}
+              aria-label={
+                showBiddingCoach
+                  ? 'AI Bidding Coach'
+                  : showPlayCoach
+                    ? 'AI Play Coach'
+                    : 'Solo Advice'
+              }
               data-testid="help-advice-panel"
               className="space-y-2.5"
             >
@@ -275,6 +298,8 @@ export function HelpOverlay({
 
               {showBiddingCoach ? (
                 <BiddingCoachPanel view={view} fourColorDeck={fourColorDeck} />
+              ) : showPlayCoach ? (
+                <PlayCoachPanel view={view} fourColorDeck={fourColorDeck} />
               ) : (
                 adviceItems.map((item) => (
                   <article

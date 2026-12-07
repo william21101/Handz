@@ -11,6 +11,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
   AnalyzeBidRequestSchema,
+  AnalyzePlayRequestSchema,
   ClientMessageSchema,
   createGame,
   type BotStrategy,
@@ -20,6 +21,7 @@ import {
   BiddingCoachService,
   type BiddingCoachOptions,
 } from './biddingCoach.js';
+import { PlayCoachService, type PlayCoachOptions } from './playCoach.js';
 import {
   DEFAULT_RATE_LIMIT_CONFIG,
   SlidingWindowLimiter,
@@ -60,6 +62,7 @@ export interface CreateServerOptions {
   trustProxy?: boolean;
   rateLimit?: RateLimitConfig;
   biddingCoach?: BiddingCoachOptions;
+  playCoach?: PlayCoachOptions;
   botStrategy?: BotStrategy;
   createGameFn?: typeof createGame;
   onError?: (err: unknown, context: string) => void;
@@ -297,6 +300,14 @@ export async function createServer(
     },
   });
 
+  const playCoach = new PlayCoachService({
+    ...options.playCoach,
+    onFallback: (reason, err) => {
+      fastify.log.warn({ reason, err }, 'Play coach fell back to deterministic engine');
+      options.playCoach?.onFallback?.(reason, err);
+    },
+  });
+
   const analyzeBidLimiter = new SlidingWindowLimiter(
     rateLimitConfig?.analyzeBidMax ?? DEFAULT_RATE_LIMIT_CONFIG.analyzeBidMax,
     rateLimitConfig?.analyzeBidWindowMs ??
@@ -354,6 +365,38 @@ export async function createServer(
     }
 
     const response = await biddingCoach.analyze(validated.data);
+    return reply.code(200).send(response);
+  });
+
+  fastify.post('/api/analyze-play', async (request, reply) => {
+    const clientIp = extractClientIp(request.raw, trustProxy);
+    if (!analyzeBidLimiter.allow(clientIp)) {
+      return reply.code(429).send({
+        error: 'RATE_LIMITED',
+        message: 'Too many play coach requests. Please wait a moment.',
+      });
+    }
+
+    const validated = AnalyzePlayRequestSchema.safeParse(request.body);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: issue
+          ? `${issue.path.join('.') || 'body'}: ${issue.message}`
+          : 'Invalid analyze-play request payload.',
+      });
+    }
+
+    const { view } = validated.data;
+    if (view.phase !== 'playing') {
+      return reply.code(400).send({
+        error: 'PLAYING_PHASE_REQUIRED',
+        message: 'Card play analysis is only available during trick play.',
+      });
+    }
+
+    const response = await playCoach.analyze(validated.data);
     return reply.code(200).send(response);
   });
 

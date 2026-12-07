@@ -418,6 +418,24 @@ export const AnalyzeBidRequestSchema = z.object({
   question: z.string().trim().min(1).max(240).optional(),
 });
 
+// ============================================================================
+// Card Play Coach HTTP API (`POST /api/analyze-play`)
+// ============================================================================
+
+export const AnalyzePlayRequestSchema = z.object({
+  view: SanitizedGameViewSchema,
+  candidateCard: CardSchema.optional(),
+  question: z.string().trim().min(1).max(240).optional(),
+});
+
+export const PlayCoachNarrationSchema = z.object({
+  headline: z.string().min(1).max(160),
+  explanation: z.string().min(1).max(900),
+  keyPoints: z.array(z.string().min(1).max(240)).min(1).max(4),
+  alternativeNote: z.string().min(1).max(600).optional(),
+  answerToQuestion: z.string().min(1).max(600).optional(),
+});
+
 export type AnalyzeBidRequest = z.infer<typeof AnalyzeBidRequestSchema>;
 
 export const BidCoachNarrationSchema = z.object({

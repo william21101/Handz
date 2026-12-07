@@ -713,6 +713,52 @@ function isSafeTrumpLead(cards: readonly Card[]): boolean {
  * incorporating honor sequences, 4th-best, top-of-nothing, partner's bid suit,
  * avoiding opponents' bid suits, trump leads, and reading partner's signals.
  */
+export type DefenderLeadReason =
+  | 'partner_suit_sequence'
+  | 'honor_sequence'
+  | 'partner_bid_suit'
+  | 'singleton_ruff_hunt'
+  | 'interior_sequence'
+  | 'safe_trump_lead'
+  | 'fourth_best'
+  | 'top_of_nothing'
+  | 'doubleton'
+  | 'cash_master'
+  | 'continue_partner_encouraged'
+  | 'partner_discard_suit'
+  | 'return_partner_lead'
+  | 'through_dummy_strength'
+  | 'up_to_dummy_weakness'
+  | 'longest_suit';
+
+export interface DefenderLeadDecision {
+  card: Card;
+  reason: DefenderLeadReason;
+}
+
+function classifyStandardSpotLead(
+  suitCards: readonly Card[],
+  card: Card,
+  isNoTrump: boolean,
+): DefenderLeadReason {
+  if (openingSequenceScore(suitCards, isNoTrump) >= 55) {
+    return 'honor_sequence';
+  }
+  if (findInteriorSequenceLead(suitCards, isNoTrump)) {
+    return 'interior_sequence';
+  }
+  if (suitCards.length === 2) {
+    return 'doubleton';
+  }
+  if (suitCards.length >= 4 && suitCards[3] && suitCards[3].rank === card.rank) {
+    return 'fourth_best';
+  }
+  if (suitCards.length === 3 && suitCards[0]!.rank <= 9) {
+    return 'top_of_nothing';
+  }
+  return suitCards.length >= 4 ? 'fourth_best' : 'longest_suit';
+}
+
 export function pickStandardDefenderLead(
   view: SanitizedGameView,
   legalCards: readonly Card[],
@@ -720,6 +766,22 @@ export function pickStandardDefenderLead(
   tracker: CardTracker,
   signals: DefenseSignals,
 ): Card {
+  return pickStandardDefenderLeadWithReason(
+    view,
+    legalCards,
+    trumpSuit,
+    tracker,
+    signals,
+  ).card;
+}
+
+export function pickStandardDefenderLeadWithReason(
+  view: SanitizedGameView,
+  legalCards: readonly Card[],
+  trumpSuit: Suit | null,
+  tracker: CardTracker,
+  signals: DefenseSignals,
+): DefenderLeadDecision {
   const grouped = groupBySuit(legalCards);
   const isNoTrump = trumpSuit === null;
   const isOpeningLead = view.completedTricksCount === 0;
@@ -744,12 +806,15 @@ export function pickStandardDefenderLead(
     if (partnerBidSuit && grouped[partnerBidSuit].length > 0) {
       const pCards = grouped[partnerBidSuit];
       if (openingSequenceScore(pCards, isNoTrump) > 0) {
-        return selectStandardLeadCard(pCards, {
-          isNoTrump,
-          isOpeningLead: true,
-          isPartnerSuit: true,
-          tracker,
-        });
+        return {
+          card: selectStandardLeadCard(pCards, {
+            isNoTrump,
+            isOpeningLead: true,
+            isPartnerSuit: true,
+            tracker,
+          }),
+          reason: 'partner_suit_sequence',
+        };
       }
     }
 
@@ -776,22 +841,28 @@ export function pickStandardDefenderLead(
       }
     }
     if (bestStrongSeqSuit) {
-      return selectStandardLeadCard(grouped[bestStrongSeqSuit], {
-        isNoTrump,
-        isOpeningLead: true,
-        isPartnerSuit: bestStrongSeqSuit === partnerBidSuit,
-        tracker,
-      });
+      return {
+        card: selectStandardLeadCard(grouped[bestStrongSeqSuit], {
+          isNoTrump,
+          isOpeningLead: true,
+          isPartnerSuit: bestStrongSeqSuit === partnerBidSuit,
+          tracker,
+        }),
+        reason: 'honor_sequence',
+      };
     }
 
     // 3. Partner's natural non-trump bid suit
     if (partnerBidSuit && grouped[partnerBidSuit].length > 0) {
-      return selectStandardLeadCard(grouped[partnerBidSuit], {
-        isNoTrump,
-        isOpeningLead: true,
-        isPartnerSuit: true,
-        tracker,
-      });
+      return {
+        card: selectStandardLeadCard(grouped[partnerBidSuit], {
+          isNoTrump,
+          isOpeningLead: true,
+          isPartnerSuit: true,
+          tracker,
+        }),
+        reason: 'partner_bid_suit',
+      };
     }
 
     // 4. Suit-contract specific opening lead priorities
@@ -815,11 +886,14 @@ export function pickStandardDefenderLead(
         }
       }
       if (bestTwoSeqSuit) {
-        return selectStandardLeadCard(grouped[bestTwoSeqSuit], {
-          isNoTrump: false,
-          isOpeningLead: true,
-          tracker,
-        });
+        return {
+          card: selectStandardLeadCard(grouped[bestTwoSeqSuit], {
+            isNoTrump: false,
+            isOpeningLead: true,
+            tracker,
+          }),
+          reason: 'honor_sequence',
+        };
       }
 
       // 4b. Singleton non-trump lead (non-Ace, non-King) with 1–3 trumps
@@ -832,7 +906,10 @@ export function pickStandardDefenderLead(
             grouped[suit].length === 1 &&
             grouped[suit][0]!.rank < 13
           ) {
-            return grouped[suit][0]!;
+            return {
+              card: grouped[suit][0]!,
+              reason: 'singleton_ruff_hunt',
+            };
           }
         }
       }
@@ -841,11 +918,14 @@ export function pickStandardDefenderLead(
       for (const suit of nonTrumpSuits) {
         if (signals.auction.opponentBidSuits.has(suit)) continue;
         if (findInteriorSequenceLead(grouped[suit], false)) {
-          return selectStandardLeadCard(grouped[suit], {
-            isNoTrump: false,
-            isOpeningLead: true,
-            tracker,
-          });
+          return {
+            card: selectStandardLeadCard(grouped[suit], {
+              isNoTrump: false,
+              isOpeningLead: true,
+              tracker,
+            }),
+            reason: 'interior_sequence',
+          };
         }
       }
 
@@ -897,20 +977,27 @@ export function pickStandardDefenderLead(
         isSafeTrumpLead(grouped[trumpSuit]) &&
         (signals.auction.opponentsTwoSuited || bestScore < 15)
       ) {
-        return selectStandardLeadCard(grouped[trumpSuit], {
-          isNoTrump: false,
-          isOpeningLead: true,
-          isTrumpSuit: true,
-          tracker,
-        });
+        return {
+          card: selectStandardLeadCard(grouped[trumpSuit], {
+            isNoTrump: false,
+            isOpeningLead: true,
+            isTrumpSuit: true,
+            tracker,
+          }),
+          reason: 'safe_trump_lead',
+        };
       }
 
       if (bestSuit) {
-        return selectStandardLeadCard(grouped[bestSuit], {
+        const card = selectStandardLeadCard(grouped[bestSuit], {
           isNoTrump: false,
           isOpeningLead: true,
           tracker,
         });
+        return {
+          card,
+          reason: classifyStandardSpotLead(grouped[bestSuit], card, false),
+        };
       }
     } else {
       // 4 (No Trump): Fourth-best from longest and strongest unbid suit!
@@ -951,11 +1038,15 @@ export function pickStandardDefenderLead(
       }
 
       if (bestSuit) {
-        return selectStandardLeadCard(grouped[bestSuit], {
+        const card = selectStandardLeadCard(grouped[bestSuit], {
           isNoTrump: true,
           isOpeningLead: true,
           tracker,
         });
+        return {
+          card,
+          reason: classifyStandardSpotLead(grouped[bestSuit], card, true),
+        };
       }
     }
   }
@@ -978,7 +1069,7 @@ export function pickStandardDefenderLead(
   for (const suit of cashOrder) {
     const top = grouped[suit][0]!;
     if (isAbsoluteMaster(top, tracker) && !dummyMayRuff(suit)) {
-      return top;
+      return { card: top, reason: 'cash_master' };
     }
   }
 
@@ -989,11 +1080,14 @@ export function pickStandardDefenderLead(
       signals.partnerAttitude[suit] === 'encourage' &&
       !dummyMayRuff(suit)
     ) {
-      return selectStandardLeadCard(grouped[suit], {
-        isNoTrump,
-        isOpeningLead: false,
-        tracker,
-      });
+      return {
+        card: selectStandardLeadCard(grouped[suit], {
+          isNoTrump,
+          isOpeningLead: false,
+          tracker,
+        }),
+        reason: 'continue_partner_encouraged',
+      };
     }
   }
 
@@ -1006,12 +1100,15 @@ export function pickStandardDefenderLead(
     !dummyMayRuff(discardSuit) &&
     !(trumpSuit !== null && isUnsupportedAce(grouped[discardSuit]))
   ) {
-    return selectStandardLeadCard(grouped[discardSuit], {
-      isNoTrump,
-      isOpeningLead: false,
-      isPartnerSuit: true,
-      tracker,
-    });
+    return {
+      card: selectStandardLeadCard(grouped[discardSuit], {
+        isNoTrump,
+        isOpeningLead: false,
+        isPartnerSuit: true,
+        tracker,
+      }),
+      reason: 'partner_discard_suit',
+    };
   }
 
   // 4. Honor sequence lead in a non-trump suit (skip suits partner discouraged or dummy ruffs)
@@ -1019,11 +1116,14 @@ export function pickStandardDefenderLead(
     if (dummyMayRuff(suit)) continue;
     if (signals.partnerAttitude[suit] === 'discourage') continue;
     if (openingSequenceScore(grouped[suit], isNoTrump) >= 70) {
-      return selectStandardLeadCard(grouped[suit], {
-        isNoTrump,
-        isOpeningLead: false,
-        tracker,
-      });
+      return {
+        card: selectStandardLeadCard(grouped[suit], {
+          isNoTrump,
+          isOpeningLead: false,
+          tracker,
+        }),
+        reason: 'honor_sequence',
+      };
     }
   }
 
@@ -1035,13 +1135,16 @@ export function pickStandardDefenderLead(
     !dummyMayRuff(tracker.partnerFirstLeadSuit) &&
     signals.partnerAttitude[tracker.partnerFirstLeadSuit] !== 'discourage'
   ) {
-    return selectStandardLeadCard(grouped[tracker.partnerFirstLeadSuit], {
-      isNoTrump,
-      isOpeningLead: false,
-      isPartnerSuit: true,
-      isReturningPartnerSuit: true,
-      tracker,
-    });
+    return {
+      card: selectStandardLeadCard(grouped[tracker.partnerFirstLeadSuit], {
+        isNoTrump,
+        isOpeningLead: false,
+        isPartnerSuit: true,
+        isReturningPartnerSuit: true,
+        tracker,
+      }),
+      reason: 'return_partner_lead',
+    };
   }
 
   // 6. Lead THROUGH dummy's strength (sitting before dummy) or UP TO dummy's weakness
@@ -1097,11 +1200,16 @@ export function pickStandardDefenderLead(
     }
 
     if (bestSuit) {
-      return selectStandardLeadCard(grouped[bestSuit], {
-        isNoTrump,
-        isOpeningLead: false,
-        tracker,
-      });
+      return {
+        card: selectStandardLeadCard(grouped[bestSuit], {
+          isNoTrump,
+          isOpeningLead: false,
+          tracker,
+        }),
+        reason: sittingBeforeDummy
+          ? 'through_dummy_strength'
+          : 'up_to_dummy_weakness',
+      };
     }
   }
 
@@ -1113,12 +1221,15 @@ export function pickStandardDefenderLead(
   const longest = [...fallbackPool].sort(
     (a, b) => grouped[b].length - grouped[a].length,
   )[0]!;
-  return selectStandardLeadCard(grouped[longest], {
-    isNoTrump,
-    isOpeningLead: false,
-    isTrumpSuit: longest === trumpSuit,
-    tracker,
-  });
+  return {
+    card: selectStandardLeadCard(grouped[longest], {
+      isNoTrump,
+      isOpeningLead: false,
+      isTrumpSuit: longest === trumpSuit,
+      tracker,
+    }),
+    reason: longest === trumpSuit ? 'safe_trump_lead' : 'longest_suit',
+  };
 }
 
 /**

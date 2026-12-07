@@ -145,9 +145,17 @@ export function TopBarHud({
   const showHistoryFallback =
     !hasSessionScore && handHistoryCount > 0 && Boolean(onOpenHandHistory);
 
-  const isAiBiddingCoachActive =
-    view.level >= 2 &&
-    (view.phase === 'bidding' || view.phase === 'choose_strain');
+  const isAiCoachActive =
+    view.phase === 'playing' ||
+    (view.level >= 2 &&
+      (view.phase === 'bidding' || view.phase === 'choose_strain'));
+  const coachAriaLabel =
+    view.phase === 'playing'
+      ? 'AI Play Coach'
+      : view.level >= 2 &&
+          (view.phase === 'bidding' || view.phase === 'choose_strain')
+        ? 'AI Bidding Coach'
+        : 'Solo Advice';
   const coachOpen = activePanel === 'advice';
   const rulesOpen = activePanel === 'rules';
 
@@ -326,29 +334,21 @@ export function TopBarHud({
               onClick={onToggleCoach}
               data-testid="toggle-coach-btn"
               aria-expanded={coachOpen}
-              aria-label={
-                isAiBiddingCoachActive
-                  ? 'AI Bidding Coach'
-                  : 'Solo Advice'
-              }
-              title={
-                isAiBiddingCoachActive
-                  ? 'AI Bidding Coach (H)'
-                  : 'Solo Advice (H)'
-              }
+              aria-label={coachAriaLabel}
+              title={`${coachAriaLabel} (H)`}
               className={`inline-flex h-7 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-bold transition-colors sm:h-8 sm:px-2.5 sm:text-xs hz-focus-ring ${
                 coachOpen
                   ? 'border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)] shadow-xs'
                   : 'border-[var(--hz-advice-border)]/75 bg-[var(--hz-advice-bg)] text-[var(--hz-advice-text)] hover:border-[var(--hz-advice-border)] hover:bg-[var(--hz-advice-badge-bg)] hover:text-[var(--hz-advice-badge-text)]'
               }`}
             >
-              {isAiBiddingCoachActive ? (
+              {isAiCoachActive ? (
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               ) : (
                 <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
               <span className="whitespace-nowrap">
-                {isAiBiddingCoachActive ? 'AI Coach' : 'Advice'}
+                {isAiCoachActive ? 'AI Coach' : 'Advice'}
               </span>
             </button>
           )}

@@ -28,10 +28,144 @@ import {
   pickStandardAttitudeFollow,
   pickStandardCountFollow,
   pickStandardDefenderDiscard,
-  pickStandardDefenderLead,
+  pickStandardDefenderLeadWithReason,
   shouldDefenderCoverHonor,
   shouldDefenderUnblockPartnerHonor,
+  type DefenderLeadReason,
 } from './defense.js';
+
+export type PlayRuleTag =
+  | 'forced_singleton'
+  // 1st seat — Declarer leads
+  | 'declarer_short_hand_ruff'
+  | 'declarer_draw_trumps_unblock'
+  | 'declarer_draw_trumps_master'
+  | 'declarer_draw_trumps_finesse'
+  | 'declarer_draw_trumps_lead'
+  | 'declarer_ruff_in_partner_hand'
+  | 'declarer_unblock_shorter_hand'
+  | 'declarer_unblock_partner_short'
+  | 'declarer_cash_master'
+  | 'declarer_cross_to_established'
+  | 'declarer_establish_long_suit'
+  | 'declarer_run_honor_finesse'
+  | 'declarer_lead_toward_tenace'
+  | 'declarer_cross_for_finesse'
+  | 'declarer_lead_fallback'
+  // 1st seat — Defender leads
+  | 'defender_lead_partner_suit_sequence'
+  | 'defender_lead_honor_sequence'
+  | 'defender_lead_partner_bid_suit'
+  | 'defender_lead_singleton_ruff'
+  | 'defender_lead_interior_sequence'
+  | 'defender_lead_safe_trump'
+  | 'defender_lead_fourth_best'
+  | 'defender_lead_top_of_nothing'
+  | 'defender_lead_doubleton'
+  | 'defender_lead_cash_master'
+  | 'defender_lead_continue_encouraged'
+  | 'defender_lead_partner_discard'
+  | 'defender_lead_return_partner'
+  | 'defender_lead_through_dummy'
+  | 'defender_lead_up_to_dummy'
+  | 'defender_lead_longest_suit'
+  // 2nd seat — Following suit
+  | 'second_hand_nt_holdup'
+  | 'second_hand_finesse_aq'
+  | 'second_hand_cover_honor'
+  | 'second_hand_duck_touching_honors'
+  | 'second_hand_cannot_beat'
+  | 'second_hand_low'
+  | 'second_hand_low_count'
+  // 3rd seat — Following suit
+  | 'third_hand_unblock_overtake'
+  | 'third_hand_defender_unblock'
+  | 'third_hand_duck_partner_master'
+  | 'third_hand_let_finesse_ride'
+  | 'third_hand_cannot_beat'
+  | 'third_hand_attitude_signal'
+  | 'third_hand_fourth_seat_void_cheap'
+  | 'third_hand_finesse_aq'
+  | 'third_hand_finesse_deep'
+  | 'third_hand_finesse_kj'
+  | 'third_hand_finesse_king'
+  | 'third_hand_finesse_against_dummy'
+  | 'third_hand_avoid_sacrifice_into_void'
+  | 'third_hand_high_lowest_of_equals'
+  | 'third_hand_high'
+  // 4th seat — Following suit
+  | 'fourth_hand_duck_partner_winning'
+  | 'fourth_hand_cannot_beat'
+  | 'fourth_hand_nt_holdup'
+  | 'fourth_hand_win_cheaply'
+  // Void play
+  | 'void_partner_winning_discard'
+  | 'void_partner_4th_master_discard'
+  | 'void_nt_discard'
+  | 'void_ruff_protect_contract'
+  | 'void_short_hand_ruff'
+  | 'void_high_ruff_prevent_overruff'
+  | 'void_overruff'
+  | 'void_ruff_cheaply'
+  | 'void_preserve_long_trumps_discard'
+  | 'void_defender_discard_signal'
+  | 'void_cannot_ruff_discard'
+  // Endgame search overrides / confirmations (added in playAnalyzer)
+  | 'endgame_minimax_confirmed'
+  | 'endgame_minimax_override';
+
+export interface HeuristicDecisionDetail {
+  targetSuit?: Suit;
+  missingHonorRank?: number;
+  touchingTopCard?: Card;
+  dummyHonorCard?: Card;
+  partnerCard?: Card;
+  ledCard?: Card;
+  entrySuit?: Suit;
+}
+
+export interface HeuristicCardDecision {
+  card: Card;
+  ruleTag: PlayRuleTag;
+  detail?: HeuristicDecisionDetail;
+}
+
+function mapDefenderLeadReason(reason: DefenderLeadReason): PlayRuleTag {
+  switch (reason) {
+    case 'partner_suit_sequence':
+      return 'defender_lead_partner_suit_sequence';
+    case 'honor_sequence':
+      return 'defender_lead_honor_sequence';
+    case 'partner_bid_suit':
+      return 'defender_lead_partner_bid_suit';
+    case 'singleton_ruff_hunt':
+      return 'defender_lead_singleton_ruff';
+    case 'interior_sequence':
+      return 'defender_lead_interior_sequence';
+    case 'safe_trump_lead':
+      return 'defender_lead_safe_trump';
+    case 'fourth_best':
+      return 'defender_lead_fourth_best';
+    case 'top_of_nothing':
+      return 'defender_lead_top_of_nothing';
+    case 'doubleton':
+      return 'defender_lead_doubleton';
+    case 'cash_master':
+      return 'defender_lead_cash_master';
+    case 'continue_partner_encouraged':
+      return 'defender_lead_continue_encouraged';
+    case 'partner_discard_suit':
+      return 'defender_lead_partner_discard';
+    case 'return_partner_lead':
+      return 'defender_lead_return_partner';
+    case 'through_dummy_strength':
+      return 'defender_lead_through_dummy';
+    case 'up_to_dummy_weakness':
+      return 'defender_lead_up_to_dummy';
+    case 'longest_suit':
+      return 'defender_lead_longest_suit';
+  }
+}
 
 export {
   buildCardTracker,
@@ -56,7 +190,7 @@ const SUIT_TIE_PRIORITY: Record<Suit, number> = {
  * equivalent card in `pool` considering unplayed cards (e.g., Q from KQ if both held,
  * or J from QJ when K is already played).
  */
-function lowestOfTouchingEquals(
+export function lowestOfTouchingEquals(
   target: Card,
   pool: readonly Card[],
   tracker: CardTracker,
@@ -88,7 +222,7 @@ function lowestOfTouchingEquals(
  * Returns top of a touching honor sequence (AK, KQJ/KQT/QJT/QJ9/JT9, or 2-card KQ/QJ)
  * in `cards` (sorted high-to-low).
  */
-function findHonorSequenceLead(
+export function findHonorSequenceLead(
   cards: readonly Card[],
   tracker: CardTracker,
 ): Card | null {
@@ -622,12 +756,12 @@ function shouldHoldUpAceInNT(
   return true;
 }
 
-function pickDeclarerLead(
+function pickDeclarerLeadWithReason(
   view: SanitizedGameView,
   legalCards: readonly Card[],
   trumpSuit: Suit | null,
   tracker: CardTracker,
-): Card {
+): HeuristicCardDecision {
   const grouped = groupBySuit(legalCards);
   const rawOppHand = getPartnerVisibleHand(view);
   const oppHand = hasVisiblePartnerHand(view, rawOppHand) ? rawOppHand : [];
@@ -693,7 +827,11 @@ function pickDeclarerLead(
       }
 
       if (bestRuffSuit !== null) {
-        return lowestByRank(grouped[bestRuffSuit]);
+        return {
+          card: lowestByRank(grouped[bestRuffSuit]),
+          ruleTag: 'declarer_short_hand_ruff',
+          detail: { targetSuit: bestRuffSuit },
+        };
       }
     }
   }
@@ -722,7 +860,11 @@ function pickDeclarerLead(
         myTrumps.length < partnerTrumps.length &&
         isMasterAgainstUnseen(myTrumps[0]!, tracker)
       ) {
-        return myTrumps[0]!;
+        return {
+          card: myTrumps[0]!,
+          ruleTag: 'declarer_draw_trumps_unblock',
+          detail: { targetSuit: trumpSuit },
+        };
       }
       // Lead low to unblock partner's shorter-hand master trump(s)
       if (
@@ -737,11 +879,19 @@ function pickDeclarerLead(
           tracker,
         )
       ) {
-        return lowestByRank(myTrumps);
+        return {
+          card: lowestByRank(myTrumps),
+          ruleTag: 'declarer_draw_trumps_unblock',
+          detail: { targetSuit: trumpSuit },
+        };
       }
       // Cash a master trump if we hold one (e.g., A or K after A played)
       if (isAbsoluteMaster(myTrumps[0]!, tracker)) {
-        return myTrumps[0]!;
+        return {
+          card: myTrumps[0]!,
+          ruleTag: 'declarer_draw_trumps_master',
+          detail: { targetSuit: trumpSuit },
+        };
       }
       // Run Q from QJx toward A(10)x in trumps if K unseen and LHO not void
       if (
@@ -752,7 +902,11 @@ function pickDeclarerLead(
         (myTrumps.some((c) => c.rank === 11) ||
           partnerTrumps.some((c) => c.rank === 11 || c.rank === 10))
       ) {
-        return myTrumps.find((c) => c.rank === 12)!;
+        return {
+          card: myTrumps.find((c) => c.rank === 12)!,
+          ruleTag: 'declarer_draw_trumps_finesse',
+          detail: { targetSuit: trumpSuit, missingHonorRank: 13 },
+        };
       }
       // Lead low toward partner's master or tenace (AQ / AJT / KJT / KJ / K)
       if (
@@ -761,11 +915,29 @@ function pickDeclarerLead(
           (!tracker.voidSeats[lho].has(trumpSuit) &&
             partnerTrumps.some((c) => c.rank >= 12)))
       ) {
-        return lowestByRank(myTrumps);
+        const isTenace =
+          !isAbsoluteMaster(partnerTrumps[0]!, tracker) ||
+          (partnerTrumps.some((c) => c.rank === 14) &&
+            partnerTrumps.some((c) => c.rank === 12) &&
+            unseenTrumpRanks.includes(13));
+        return {
+          card: lowestByRank(myTrumps),
+          ruleTag: isTenace
+            ? 'declarer_draw_trumps_finesse'
+            : 'declarer_draw_trumps_lead',
+          detail: {
+            targetSuit: trumpSuit,
+            missingHonorRank: unseenTrumpRanks[0],
+          },
+        };
       }
       // Otherwise lead high honor if touching, or low
       const seq = findHonorSequenceLead(myTrumps, tracker);
-      return seq ?? lowestByRank(myTrumps);
+      return {
+        card: seq ?? lowestByRank(myTrumps),
+        ruleTag: 'declarer_draw_trumps_lead',
+        detail: { targetSuit: trumpSuit },
+      };
     }
   }
 
@@ -797,7 +969,11 @@ function pickDeclarerLead(
             unseenTrumps === 0 ||
             partnerTrumps[0]!.rank > unseenTrumpRanks[0]!;
           if (safeFromKnownOverruff) {
-            return low;
+            return {
+              card: low,
+              ruleTag: 'declarer_ruff_in_partner_hand',
+              detail: { targetSuit: suit },
+            };
           }
         }
       }
@@ -927,7 +1103,11 @@ function pickDeclarerLead(
     }
   }
   if (bestUnblockSuit !== null) {
-    return grouped[bestUnblockSuit][0]!;
+    return {
+      card: grouped[bestUnblockSuit][0]!,
+      ruleTag: 'declarer_unblock_shorter_hand',
+      detail: { targetSuit: bestUnblockSuit },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -951,7 +1131,11 @@ function pickDeclarerLead(
         tracker,
       )
     ) {
-      return lowestByRank(myCards);
+      return {
+        card: lowestByRank(myCards),
+        ruleTag: 'declarer_unblock_partner_short',
+        detail: { targetSuit: suit },
+      };
     }
   }
 
@@ -997,7 +1181,13 @@ function pickDeclarerLead(
       partnerCards.length > 0 &&
       partnerCards.every((c) => c.rank > cards[0]!.rank) &&
       cards.length > 1;
-    return crashesPartner ? lowestByRank(cards) : cards[0]!;
+    return {
+      card: crashesPartner ? lowestByRank(cards) : cards[0]!,
+      ruleTag: crashesPartner
+        ? 'declarer_unblock_partner_short'
+        : 'declarer_cash_master',
+      detail: { targetSuit: suit },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -1012,13 +1202,21 @@ function pickDeclarerLead(
         !oppMayRuff(ls) &&
         oppGrouped[ls][0]!.rank > grouped[ls][grouped[ls].length - 1]!.rank
       ) {
-        return lowestByRank(grouped[ls]);
+        return {
+          card: lowestByRank(grouped[ls]),
+          ruleTag: 'declarer_cross_to_established',
+          detail: { targetSuit: ls, entrySuit: ls },
+        };
       }
       // Otherwise cross via an outside entry suit to run the established suit
       for (const e of SUITS) {
         if (e === ls || e === trumpSuit) continue;
         if (isEntrySuitTo(e, oppGrouped, grouped, oppMayRuff, tracker)) {
-          return lowestByRank(grouped[e]);
+          return {
+            card: lowestByRank(grouped[e]),
+            ruleTag: 'declarer_cross_to_established',
+            detail: { targetSuit: ls, entrySuit: e },
+          };
         }
       }
     }
@@ -1031,13 +1229,21 @@ function pickDeclarerLead(
     if (oppMayRuff(ls)) continue;
     const cards = grouped[ls];
     const seq = findHonorSequenceLead(cards, tracker);
-    return seq ?? lowestByRank(cards);
+    return {
+      card: seq ?? lowestByRank(cards),
+      ruleTag: 'declarer_establish_long_suit',
+      detail: { targetSuit: ls },
+    };
   }
   for (const ls of oppEstablishableSuits) {
     if (oppMayRuff(ls) || grouped[ls].length === 0) continue;
     const cards = grouped[ls];
     const seq = findHonorSequenceLead(cards, tracker);
-    return seq ?? lowestByRank(cards);
+    return {
+      card: seq ?? lowestByRank(cards),
+      ruleTag: 'declarer_establish_long_suit',
+      detail: { targetSuit: ls },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -1067,7 +1273,11 @@ function pickDeclarerLead(
 
     // Lead Q from QJx (toward Axx/A10x) or from Qx (toward AJx/A10x) when K unseen
     if (myHasQ && kUnseen && pHasA && (myHasJ || pHasJ || pHasT)) {
-      return myCards.find((c) => c.rank === 12)!;
+      return {
+        card: myCards.find((c) => c.rank === 12)!,
+        ruleTag: 'declarer_run_honor_finesse',
+        detail: { targetSuit: suit, missingHonorRank: 13 },
+      };
     }
     // Lead J from J10x toward AQx/Axx when K or Q unseen
     if (
@@ -1078,7 +1288,11 @@ function pickDeclarerLead(
       (kUnseen || qUnseen) &&
       (pHasQ || pCards.length >= 3)
     ) {
-      return myCards.find((c) => c.rank === 11)!;
+      return {
+        card: myCards.find((c) => c.rank === 11)!,
+        ruleTag: 'declarer_run_honor_finesse',
+        detail: { targetSuit: suit, missingHonorRank: kUnseen ? 13 : 12 },
+      };
     }
   }
 
@@ -1099,21 +1313,35 @@ function pickDeclarerLead(
     const pHasJ = pCards.some((c) => c.rank === 11);
     const pHasT = pCards.some((c) => c.rank === 10);
 
-    const strongTenace =
-      (pHasA && pHasQ && unseen.includes(13)) ||
-      (pHasA && pHasJ && pHasT && (unseen.includes(13) || unseen.includes(12))) ||
-      (pHasK && pHasJ && pHasT && unseen.includes(12)) ||
-      (pHasK && pHasJ && unseen.includes(12));
+    const missingForStrong =
+      pHasA && pHasQ && unseen.includes(13)
+        ? 13
+        : pHasA && pHasJ && pHasT && (unseen.includes(13) || unseen.includes(12))
+          ? unseen.includes(13)
+            ? 13
+            : 12
+          : (pHasK && pHasJ && pHasT && unseen.includes(12)) ||
+              (pHasK && pHasJ && unseen.includes(12))
+            ? 12
+            : null;
 
-    if (strongTenace) {
-      return lowestByRank(myCards);
+    if (missingForStrong !== null) {
+      return {
+        card: lowestByRank(myCards),
+        ruleTag: 'declarer_lead_toward_tenace',
+        detail: { targetSuit: suit, missingHonorRank: missingForStrong },
+      };
     }
     if (pHasK && unseen.includes(14) && weakKingFinesseSuit === null) {
       weakKingFinesseSuit = suit;
     }
   }
   if (weakKingFinesseSuit !== null) {
-    return lowestByRank(grouped[weakKingFinesseSuit]);
+    return {
+      card: lowestByRank(grouped[weakKingFinesseSuit]),
+      ruleTag: 'declarer_lead_toward_tenace',
+      detail: { targetSuit: weakKingFinesseSuit, missingHonorRank: 14 },
+    };
   }
 
   // If we deferred cashing a tenace Ace, cross to partner to lead through if safe entry exists
@@ -1126,12 +1354,20 @@ function pickDeclarerLead(
           !wouldBurnPartnerEntryToUnestablished(e) &&
           isEntrySuitTo(e, oppGrouped, grouped, oppMayRuff, tracker)
         ) {
-          return lowestByRank(grouped[e]);
+          return {
+            card: lowestByRank(grouped[e]),
+            ruleTag: 'declarer_cross_for_finesse',
+            detail: { targetSuit: tSuit, entrySuit: e, missingHonorRank: 13 },
+          };
         }
       }
     }
     // No entry to partner -> cash the deferred Ace rather than underleading AQ
-    return deferredTenaceAce;
+    return {
+      card: deferredTenaceAce,
+      ruleTag: 'declarer_cash_master',
+      detail: { targetSuit: tSuit },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -1172,13 +1408,21 @@ function pickDeclarerLead(
     bestCards.some((c) => c.rank === 12) &&
     tracker.unseenBySuit[bestSuit].includes(13)
   ) {
-    return bestCards[0]!;
+    return {
+      card: bestCards[0]!,
+      ruleTag: 'declarer_cash_master',
+      detail: { targetSuit: bestSuit },
+    };
   }
   const seq = findHonorSequenceLead(bestCards, tracker);
-  return seq ?? lowestByRank(bestCards);
+  return {
+    card: seq ?? lowestByRank(bestCards),
+    ruleTag: 'declarer_lead_fallback',
+    detail: { targetSuit: bestSuit },
+  };
 }
 
-function chooseDeclarerThirdSeat(
+function chooseDeclarerThirdSeatWithReason(
   view: SanitizedGameView,
   legalCards: readonly Card[],
   leadPlay: { seat: SanitizedGameView['currentTurn']; card: Card },
@@ -1187,7 +1431,7 @@ function chooseDeclarerThirdSeat(
   partnerWinning: boolean,
   trumpSuit: Suit | null,
   tracker: CardTracker,
-): Card {
+): HeuristicCardDecision {
   const leadSuit = leadPlay.card.suit;
   const secondSeat = view.currentTrick[1]!.seat;
   const secondSeatVoid = tracker.voidSeats[secondSeat].has(leadSuit);
@@ -1238,7 +1482,11 @@ function chooseDeclarerThirdSeat(
         remaining.length >= 1 &&
         (remMasters === remaining.length || remMasters >= 2)
       ) {
-        return overtake;
+        return {
+          card: overtake,
+          ruleTag: 'third_hand_unblock_overtake',
+          detail: { targetSuit: leadSuit, partnerCard: currentWinnerPlay.card },
+        };
       }
     }
 
@@ -1250,7 +1498,11 @@ function chooseDeclarerThirdSeat(
       isAbsoluteMaster(currentWinnerPlay.card, tracker) ||
       !oppHigherThanPartner
     ) {
-      return lowestByRank(legalCards);
+      return {
+        card: lowestByRank(legalCards),
+        ruleTag: 'third_hand_duck_partner_master',
+        detail: { targetSuit: leadSuit, partnerCard: currentWinnerPlay.card },
+      };
     }
 
     // 3. Partner led Q/K to run a finesse -> let it ride UNLESS 2nd seat is void
@@ -1262,7 +1514,15 @@ function chooseDeclarerThirdSeat(
         unseen.length > 0 &&
         winners[winners.length - 1]!.rank > unseen[0]!;
       if (!overtakeKnown4thHonor) {
-        return lowestByRank(legalCards);
+        return {
+          card: lowestByRank(legalCards),
+          ruleTag: 'third_hand_let_finesse_ride',
+          detail: {
+            targetSuit: leadSuit,
+            partnerCard: currentWinnerPlay.card,
+            missingHonorRank: unseen[0],
+          },
+        };
       }
     }
 
@@ -1272,17 +1532,33 @@ function chooseDeclarerThirdSeat(
       !secondSeatVoid &&
       (legalCards.some((c) => c.rank === 14) || !unseen.includes(12))
     ) {
-      return lowestByRank(legalCards);
+      return {
+        card: lowestByRank(legalCards),
+        ruleTag: 'third_hand_let_finesse_ride',
+        detail: {
+          targetSuit: leadSuit,
+          partnerCard: currentWinnerPlay.card,
+          missingHonorRank: unseen[0],
+        },
+      };
     }
   }
 
   if (winners.length === 0) {
-    return lowestByRank(legalCards);
+    return {
+      card: lowestByRank(legalCards),
+      ruleTag: 'third_hand_cannot_beat',
+      detail: { targetSuit: leadSuit },
+    };
   }
 
   // If 4th seat is known void in leadSuit, win as cheaply as possible!
   if (fourthSeatVoid) {
-    return lowestOfTouchingEquals(winners[0]!, winners, tracker);
+    return {
+      card: lowestOfTouchingEquals(winners[0]!, winners, tracker),
+      ruleTag: 'third_hand_fourth_seat_void_cheap',
+      detail: { targetSuit: leadSuit },
+    };
   }
 
   const hasA = legalCards.some((c) => c.rank === 14);
@@ -1300,32 +1576,56 @@ function chooseDeclarerThirdSeat(
     // Classic AQ finesse when K unseen
     if (hasA && hasQ && kUnseen && winRank < 12) {
       const q = legalCards.find((c) => c.rank === 12)!;
-      return lowestOfTouchingEquals(q, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(q, winners, tracker),
+        ruleTag: 'third_hand_finesse_aq',
+        detail: { targetSuit: leadSuit, missingHonorRank: 13 },
+      };
     }
     // Deep AJ10 finesse when K or Q unseen (plays 10 / lowest of touching J10)
     if (hasA && hasJ && hasT && (kUnseen || qUnseen) && winRank < 10) {
       const j = legalCards.find((c) => c.rank === 11)!;
-      return lowestOfTouchingEquals(j, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(j, winners, tracker),
+        ruleTag: 'third_hand_finesse_deep',
+        detail: { targetSuit: leadSuit, missingHonorRank: kUnseen ? 13 : 12 },
+      };
     }
     // AJ finesse when Q is already gone and K is unseen
     if (hasA && hasJ && !qUnseen && kUnseen && winRank < 11) {
       const j = legalCards.find((c) => c.rank === 11)!;
-      return lowestOfTouchingEquals(j, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(j, winners, tracker),
+        ruleTag: 'third_hand_finesse_deep',
+        detail: { targetSuit: leadSuit, missingHonorRank: 13 },
+      };
     }
     // KJ10 finesse when Q unseen (plays 10 / lowest of touching J10)
     if (hasK && hasJ && hasT && qUnseen && winRank < 10) {
       const j = legalCards.find((c) => c.rank === 11)!;
-      return lowestOfTouchingEquals(j, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(j, winners, tracker),
+        ruleTag: 'third_hand_finesse_kj',
+        detail: { targetSuit: leadSuit, missingHonorRank: 12 },
+      };
     }
     // KJ finesse when A is already gone and Q is unseen
     if (hasK && hasJ && !aUnseen && qUnseen && winRank < 11) {
       const j = legalCards.find((c) => c.rank === 11)!;
-      return lowestOfTouchingEquals(j, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(j, winners, tracker),
+        ruleTag: 'third_hand_finesse_kj',
+        detail: { targetSuit: leadSuit, missingHonorRank: 12 },
+      };
     }
     // Kx finesse against 2nd hand low when A is unseen
     if (!hasA && hasK && aUnseen && winRank < 13) {
       const k = legalCards.find((c) => c.rank === 13)!;
-      return lowestOfTouchingEquals(k, winners, tracker);
+      return {
+        card: lowestOfTouchingEquals(k, winners, tracker),
+        ruleTag: 'third_hand_finesse_king',
+        detail: { targetSuit: leadSuit, missingHonorRank: 14 },
+      };
     }
   }
 
@@ -1340,14 +1640,29 @@ function chooseDeclarerThirdSeat(
     aUnseen &&
     legalCards.length >= 2
   ) {
-    return lowestByRank(legalCards);
+    return {
+      card: lowestByRank(legalCards),
+      ruleTag: 'third_hand_avoid_sacrifice_into_void',
+      detail: { targetSuit: leadSuit, missingHonorRank: 14 },
+    };
   }
 
   // Standard 3rd hand high, playing lowest of touching equals (also rises with A from AQ/AJ10 when 2nd seat void!)
-  return lowestOfTouchingEquals(topWinner, winners, tracker);
+  const chosen = lowestOfTouchingEquals(topWinner, winners, tracker);
+  const usedTouchingEqual = chosen.rank < topWinner.rank;
+  return {
+    card: chosen,
+    ruleTag: usedTouchingEqual
+      ? 'third_hand_high_lowest_of_equals'
+      : 'third_hand_high',
+    detail: {
+      targetSuit: leadSuit,
+      touchingTopCard: usedTouchingEqual ? topWinner : undefined,
+    },
+  };
 }
 
-function chooseDeclarerVoidPlay(
+function chooseDeclarerVoidPlayWithReason(
   view: SanitizedGameView,
   legalCards: readonly Card[],
   leadPlay: { seat: SanitizedGameView['currentTurn']; card: Card },
@@ -1356,7 +1671,7 @@ function chooseDeclarerVoidPlay(
   partnerWinning: boolean,
   trumpSuit: Suit | null,
   tracker: CardTracker,
-): Card {
+): HeuristicCardDecision {
   const position = view.currentTrick.length + 1;
   const leadSuit = leadPlay.card.suit;
   const rawOppHand = getPartnerVisibleHand(view);
@@ -1382,10 +1697,6 @@ function chooseDeclarerVoidPlay(
           trumpSuit === null ||
           tracker.unseenBySuit[trumpSuit].length === 0)));
 
-  // In 2nd seat, don't ruff if partner (4th seat) holds a sure master in leadSuit
-  // that strictly beats the card currently winning the trick (leadPlay.card is
-  // already in tracker.playedKeys, so isMasterAgainstUnseen alone would treat
-  // 4th seat's K as a master when 1st seat just led the Ace).
   const thirdSeat = nextSeat(view.currentTurn);
   const thirdSeatMayRuff =
     trumpSuit !== null &&
@@ -1405,13 +1716,33 @@ function chooseDeclarerVoidPlay(
     cardStrength(partnerTopLeadCard, leadSuit, trumpSuit) > winningStrength &&
     isMasterAgainstUnseen(partnerTopLeadCard, tracker);
 
-  if (
-    partnerSafe ||
-    partnerWillWinIn4th ||
-    winningTrumps.length === 0 ||
-    trumpSuit === null
-  ) {
-    return pickSmartDiscard(legalCards, trumpSuit, tracker);
+  if (trumpSuit === null) {
+    return {
+      card: pickSmartDiscard(legalCards, null, tracker),
+      ruleTag: 'void_nt_discard',
+      detail: { targetSuit: leadSuit },
+    };
+  }
+  if (partnerSafe) {
+    return {
+      card: pickSmartDiscard(legalCards, trumpSuit, tracker),
+      ruleTag: 'void_partner_winning_discard',
+      detail: { targetSuit: leadSuit, partnerCard: currentWinnerPlay.card },
+    };
+  }
+  if (partnerWillWinIn4th) {
+    return {
+      card: pickSmartDiscard(legalCards, trumpSuit, tracker),
+      ruleTag: 'void_partner_4th_master_discard',
+      detail: { targetSuit: leadSuit, partnerCard: partnerTopLeadCard ?? undefined },
+    };
+  }
+  if (winningTrumps.length === 0) {
+    return {
+      card: pickSmartDiscard(legalCards, trumpSuit, tracker),
+      ruleTag: 'void_cannot_ruff_discard',
+      detail: { targetSuit: leadSuit },
+    };
   }
 
   const myGrouped = groupBySuit(legalCards);
@@ -1426,27 +1757,41 @@ function chooseDeclarerVoidPlay(
   const oppTricks = declarerSide === 'NS' ? view.ewTricks : view.nsTricks;
   const mustWinToProtectContract = oppTricks >= maxAllowedLosses;
 
+  const alreadyTrumped = currentWinnerPlay.card.suit === trumpSuit;
+
   // Always ruff to protect the contract, or if partner hand isn't visible
   if (mustWinToProtectContract || !oppVisible) {
-    return winningTrumps[0]!;
+    return {
+      card: winningTrumps[0]!,
+      ruleTag: alreadyTrumped ? 'void_overruff' : 'void_ruff_protect_contract',
+      detail: { targetSuit: leadSuit },
+    };
   }
 
   const isLongTrumpHand = myTrumps.length > partnerTrumps.length;
 
   // Always ruff cleanly in the short (or equal) trump hand!
   if (!isLongTrumpHand) {
-    // In 3rd seat, if 4th seat is known void in leadSuit, ruff high enough to prevent overruff if we can
     if (position === 3 && fourthSeatVoidInLead && unseenTrumps > 0) {
       const safeHighRuff = winningTrumps.find(
         (c) => c.rank > unseenTrumpRanks[0]!,
       );
-      if (safeHighRuff) return safeHighRuff;
+      if (safeHighRuff) {
+        return {
+          card: safeHighRuff,
+          ruleTag: 'void_high_ruff_prevent_overruff',
+          detail: { targetSuit: leadSuit },
+        };
+      }
     }
-    return winningTrumps[0]!;
+    return {
+      card: winningTrumps[0]!,
+      ruleTag: alreadyTrumped ? 'void_overruff' : 'void_short_hand_ruff',
+      detail: { targetSuit: leadSuit },
+    };
   }
 
   // LONG TRUMP HAND: avoid tapping trump control on non-winning or unavoidable tricks
-  // when trump control is thin and discarding a clean loser is cleaner!
   const cleanLoser = findCleanLoserDiscard(
     legalCards,
     trumpSuit,
@@ -1479,37 +1824,52 @@ function chooseDeclarerVoidPlay(
       thinTrumpControl ||
       costlyLongHandOverruff
     ) {
-      return cleanLoser;
+      return {
+        card: cleanLoser,
+        ruleTag: 'void_preserve_long_trumps_discard',
+        detail: { targetSuit: leadSuit },
+      };
     }
   }
 
-  // Otherwise ruff / overruff cheaply
-  return winningTrumps[0]!;
+  return {
+    card: winningTrumps[0]!,
+    ruleTag: alreadyTrumped ? 'void_overruff' : 'void_ruff_cheaply',
+    detail: { targetSuit: leadSuit },
+  };
 }
 
 /**
  * Rich fair-information bridge heuristic for card play (used both standalone
  * for early/mid-game plays and as the tie-breaker / rollout policy for search).
- *
- * When defending, follows Standard American leads & carding conventions:
- * - Honor sequences, interior sequences, 4th-best, top-of-nothing, doubletons,
- *   partner's bid suit, avoiding opponents' bid suits, and safe trump leads
- * - Standard attitude (high = encouraging, low = discouraging) on partner's lead
- * - Standard count (high-low = even, low-high = odd) on declarer/dummy's lead
- * - Standard discards (high = encouraging, low = discouraging)
- * - Cover the last touching honor in 2nd seat, 3rd-hand finesse vs dummy & NT unblocking
  */
 export function chooseHeuristicCard(
   view: SanitizedGameView,
   tracker: CardTracker = buildCardTracker(view),
 ): Card {
+  return chooseHeuristicCardWithReason(view, tracker).card;
+}
+
+/**
+ * Single source of truth for fair-information tactical card play decisions.
+ * Returns both the strictly legal card AND the exact bridge rule tag / context
+ * that produced it (used by both `baselineBot` and `playAnalyzer`).
+ */
+export function chooseHeuristicCardWithReason(
+  view: SanitizedGameView,
+  tracker: CardTracker = buildCardTracker(view),
+): HeuristicCardDecision {
   const { legalCards, currentTrick, contract, currentTurn } = view;
 
   if (legalCards.length === 0) {
     throw new Error('chooseHeuristicCard called with no legal cards');
   }
   if (legalCards.length === 1) {
-    return { suit: legalCards[0]!.suit, rank: legalCards[0]!.rank };
+    return {
+      card: { suit: legalCards[0]!.suit, rank: legalCards[0]!.rank },
+      ruleTag: 'forced_singleton',
+      detail: { targetSuit: legalCards[0]!.suit },
+    };
   }
 
   const strain: Strain = contract ? contract.strain : 'NT';
@@ -1522,20 +1882,36 @@ export function chooseHeuristicCard(
     ? null
     : buildDefenseSignals(view, trumpSuit);
 
+  const finalize = (decision: HeuristicCardDecision): HeuristicCardDecision => {
+    const validated =
+      legalCards.find((c) => cardEquals(c, decision.card)) ?? legalCards[0]!;
+    return {
+      ...decision,
+      card: { suit: validated.suit, rank: validated.rank },
+    };
+  };
+
   // -------------------------------------------------------------------------
   // Leading to a trick (position 1)
   // -------------------------------------------------------------------------
   if (currentTrick.length === 0) {
-    const lead = isDeclarerSide
-      ? pickDeclarerLead(view, legalCards, trumpSuit, tracker)
-      : pickStandardDefenderLead(
-          view,
-          legalCards,
-          trumpSuit,
-          tracker,
-          defenseSignals!,
-        );
-    return legalCards.find((c) => cardEquals(c, lead)) ?? legalCards[0]!;
+    if (isDeclarerSide) {
+      return finalize(
+        pickDeclarerLeadWithReason(view, legalCards, trumpSuit, tracker),
+      );
+    }
+    const defLead = pickStandardDefenderLeadWithReason(
+      view,
+      legalCards,
+      trumpSuit,
+      tracker,
+      defenseSignals!,
+    );
+    return finalize({
+      card: defLead.card,
+      ruleTag: mapDefenderLeadReason(defLead.reason),
+      detail: { targetSuit: defLead.card.suit },
+    });
   }
 
   const leadPlay = currentTrick[0]!;
@@ -1556,16 +1932,15 @@ export function chooseHeuristicCard(
   const hasTrumps =
     trumpSuit !== null && view.yourHand.some((c) => c.suit === trumpSuit);
 
-  let chosen: Card;
-
   if (followingSuit) {
     const winners = legalCards
       .filter((c) => cardStrength(c, leadSuit, trumpSuit) > winningStrength)
       .sort((a, b) => a.rank - b.rank);
 
     if (position === 2) {
-      // SECOND HAND: NT hold-up play for declarer side, else cover an honor with
-      // an honor (last touching honor vs dummy), else second hand low (Standard Count defending)
+      // SECOND HAND: NT hold-up play for declarer side, 2nd-seat AQ finesse,
+      // cover an honor with an honor (last touching honor vs dummy / dummy-aware),
+      // else second hand low (Standard Count when defending)
       const ledCard = leadPlay.card;
       if (
         isDeclarerSide &&
@@ -1578,145 +1953,274 @@ export function chooseHeuristicCard(
           tracker,
         )
       ) {
-        chosen = lowestByRank(legalCards);
-      } else {
-        const shouldCover = isDeclarerSide
-          ? ledCard.rank >= 11 && ledCard.rank <= 13
-          : shouldDefenderCoverHonor(view, leadPlay, legalCards);
+        return finalize({
+          card: lowestByRank(legalCards),
+          ruleTag: 'second_hand_nt_holdup',
+          detail: { targetSuit: leadSuit, ledCard },
+        });
+      }
 
-        if (shouldCover && winners.length > 0) {
-          const cover = winners.find((c) => c.rank >= 12);
-          if (cover) {
-            chosen = lowestOfTouchingEquals(cover, legalCards, tracker);
-          } else {
-            chosen = isDeclarerSide
-              ? lowestByRank(legalCards)
-              : pickStandardCountFollow(
-                  legalCards,
-                  ledCard,
-                  tracker,
-                  defenseSignals!,
-                );
-          }
-        } else {
-          chosen = isDeclarerSide
-            ? lowestByRank(legalCards)
-            : pickStandardCountFollow(
-                legalCards,
-                ledCard,
-                tracker,
-                defenseSignals!,
-              );
+      // 2nd-seat declarer AQ finesse: when LHO leads low into AQ(x) in 2nd seat
+      // facing low cards in 4th seat (no K, no J in 4th seat) and K is unseen,
+      // playing Q wins immediately whenever LHO led away from K and costs nothing if RHO has K.
+      if (isDeclarerSide && ledCard.rank <= 10) {
+        const rawOppHand = getPartnerVisibleHand(view);
+        const oppVisible = hasVisiblePartnerHand(view, rawOppHand);
+        const oppInSuit = oppVisible
+          ? rawOppHand.filter((c) => c.suit === leadSuit)
+          : [];
+        const hasA = legalCards.some((c) => c.rank === 14);
+        const hasQ = legalCards.some((c) => c.rank === 12);
+        const hasK = legalCards.some((c) => c.rank === 13);
+        const kUnseen = tracker.unseenBySuit[leadSuit].includes(13);
+        const partnerHasHonor = oppInSuit.some((c) => c.rank >= 11);
+        if (
+          hasA &&
+          hasQ &&
+          !hasK &&
+          kUnseen &&
+          oppVisible &&
+          oppInSuit.length > 0 &&
+          !partnerHasHonor
+        ) {
+          const q = legalCards.find((c) => c.rank === 12)!;
+          return finalize({
+            card: lowestOfTouchingEquals(q, legalCards, tracker),
+            ruleTag: 'second_hand_finesse_aq',
+            detail: { targetSuit: leadSuit, ledCard, missingHonorRank: 13 },
+          });
         }
       }
-    } else if (position === 3) {
-      if (isDeclarerSide) {
-        chosen = chooseDeclarerThirdSeat(
-          view,
-          legalCards,
-          leadPlay,
-          currentWinnerPlay,
-          winners,
-          partnerWinning,
-          trumpSuit,
-          tracker,
-        );
-      } else {
-        // THIRD HAND (DEFENSE):
-        // 1. Defender NT unblock (Ax over K, Kx over Q, Qx over A)
-        const unblockCard =
-          partnerWinning && currentWinnerPlay.card.rank >= 12
-            ? shouldDefenderUnblockPartnerHonor(
-                currentWinnerPlay.card,
-                legalCards,
-                trumpSuit,
-              )
-            : null;
 
-        if (unblockCard) {
-          chosen = unblockCard;
-        } else {
-          // Check if Dummy sits in 4th seat with a singleton higher honor we can drop
-          let dummySingletonHigherIn4th = false;
-          if (
-            view.dummyRevealed &&
-            view.dummyHand &&
-            view.dummySeat === nextSeat(currentTurn) &&
-            winners.length > 0
-          ) {
-            const dummyInSuit = view.dummyHand.filter(
-              (c) => c.suit === leadSuit,
-            );
-            if (
-              dummyInSuit.length === 1 &&
-              dummyInSuit[0]!.rank > currentWinnerPlay.card.rank &&
-              winners[winners.length - 1]!.rank > dummyInSuit[0]!.rank
-            ) {
-              dummySingletonHigherIn4th = true;
-            }
+      // Honor cover check (2nd hand):
+      const isHonorLed = ledCard.rank >= 11 && ledCard.rank <= 13;
+      if (isHonorLed && winners.length > 0) {
+        if (isDeclarerSide) {
+          const rawOppHand = getPartnerVisibleHand(view);
+          const oppVisible = hasVisiblePartnerHand(view, rawOppHand);
+          const oppInSuit = oppVisible
+            ? rawOppHand
+                .filter((c) => c.suit === leadSuit)
+                .sort((a, b) => b.rank - a.rank)
+            : [];
+          const partnerTop = oppInSuit[0]?.rank ?? 0;
+          const cover = winners.find((c) => c.rank >= 12);
+
+          // Dummy-aware 2nd-hand cover for declarer:
+          // - Don't waste bare Ace over LHO's Jack when 4th seat holds a higher card (Q/K)
+          //   OR when both K and Q are unseen (covering J with A gives away both K and Q!).
+          // - Don't cover Q with Ace when 4th seat holds K (let K win or cover cheaply!).
+          const unseen = tracker.unseenBySuit[leadSuit];
+          const wastefulAceCover =
+            cover !== undefined &&
+            cover.rank === 14 &&
+            ((ledCard.rank === 11 &&
+              (partnerTop >= 12 ||
+                (unseen.includes(13) && unseen.includes(12)))) ||
+              (ledCard.rank === 12 && partnerTop >= 13));
+
+          if (cover && !wastefulAceCover) {
+            return finalize({
+              card: lowestOfTouchingEquals(cover, legalCards, tracker),
+              ruleTag: 'second_hand_cover_honor',
+              detail: { targetSuit: leadSuit, ledCard },
+            });
           }
+          return finalize({
+            card: lowestByRank(legalCards),
+            ruleTag: 'second_hand_low',
+            detail: { targetSuit: leadSuit, ledCard },
+          });
+        }
 
-          const partnerMaster =
-            partnerWinning &&
-            !dummySingletonHigherIn4th &&
-            (isAbsoluteMaster(currentWinnerPlay.card, tracker) ||
-              currentWinnerPlay.card.rank >= 12);
-
-          if (partnerMaster || winners.length === 0) {
-            // Ducking / unable to beat 2nd hand -> Standard Attitude when defending!
-            chosen = pickStandardAttitudeFollow(
+        // Defender 2nd-hand honor cover (covers the LAST touching honor from Dummy!)
+        const shouldCover = shouldDefenderCoverHonor(view, leadPlay, legalCards);
+        const cover = winners.find((c) => c.rank >= 12);
+        if (shouldCover && cover) {
+          return finalize({
+            card: lowestOfTouchingEquals(cover, legalCards, tracker),
+            ruleTag: 'second_hand_cover_honor',
+            detail: { targetSuit: leadSuit, ledCard },
+          });
+        }
+        if (!shouldCover && cover) {
+          return finalize({
+            card: pickStandardCountFollow(
               legalCards,
-              leadPlay.card,
-              trumpSuit,
-              hasTrumps,
+              ledCard,
               tracker,
               defenseSignals!,
-            );
-          } else {
-            // Defender 3rd-hand finesse against Dummy's remaining honor (e.g., AJ over Dummy's Q)
-            const dummyFinesse = findThirdHandFinesseAgainstDummy(
-              view,
-              leadSuit,
-              winningStrength,
-              legalCards,
-            );
-
-            if (dummyFinesse) {
-              chosen = lowestOfTouchingEquals(
-                dummyFinesse,
-                legalCards,
-                tracker,
-              );
-            } else {
-              // Classic AQ finesse when K is still unseen (and 2nd hand isn't known void)
-              const hasAce = legalCards.some((c) => c.rank === 14);
-              const hasQueen = legalCards.some((c) => c.rank === 12);
-              const kingUnseen = tracker.unseenBySuit[leadSuit].includes(13);
-              const secondSeatVoid = tracker.voidSeats[
-                currentTrick[1]!.seat
-              ].has(leadSuit);
-              if (
-                hasAce &&
-                hasQueen &&
-                kingUnseen &&
-                !secondSeatVoid &&
-                currentWinnerPlay.card.rank < 12
-              ) {
-                chosen = legalCards.find((c) => c.rank === 12)!;
-              } else {
-                // Third hand high, playing lowest of touching equals (e.g., Q from KQ, J from QJ)
-                const topWinner = winners[winners.length - 1]!;
-                chosen = lowestOfTouchingEquals(topWinner, winners, tracker);
-              }
-            }
-          }
+            ),
+            ruleTag: 'second_hand_duck_touching_honors',
+            detail: { targetSuit: leadSuit, ledCard },
+          });
         }
       }
+
+      if (isDeclarerSide) {
+        return finalize({
+          card: lowestByRank(legalCards),
+          ruleTag:
+            winners.length === 0
+              ? 'second_hand_cannot_beat'
+              : 'second_hand_low',
+          detail: { targetSuit: leadSuit, ledCard },
+        });
+      }
+      return finalize({
+        card: pickStandardCountFollow(
+          legalCards,
+          ledCard,
+          tracker,
+          defenseSignals!,
+        ),
+        ruleTag:
+          winners.length === 0
+            ? 'second_hand_cannot_beat'
+            : 'second_hand_low_count',
+        detail: { targetSuit: leadSuit, ledCard },
+      });
+    } else if (position === 3) {
+      if (isDeclarerSide) {
+        return finalize(
+          chooseDeclarerThirdSeatWithReason(
+            view,
+            legalCards,
+            leadPlay,
+            currentWinnerPlay,
+            winners,
+            partnerWinning,
+            trumpSuit,
+            tracker,
+          ),
+        );
+      }
+
+      // THIRD HAND (DEFENSE):
+      // 1. Defender NT unblock (Ax over K, Kx over Q, Qx over A)
+      const unblockCard =
+        partnerWinning && currentWinnerPlay.card.rank >= 12
+          ? shouldDefenderUnblockPartnerHonor(
+              currentWinnerPlay.card,
+              legalCards,
+              trumpSuit,
+            )
+          : null;
+
+      if (unblockCard) {
+        return finalize({
+          card: unblockCard,
+          ruleTag: 'third_hand_defender_unblock',
+          detail: { targetSuit: leadSuit, partnerCard: currentWinnerPlay.card },
+        });
+      }
+
+      // Check if Dummy sits in 4th seat with a singleton higher honor we can drop
+      let dummySingletonHigherIn4th = false;
+      if (
+        view.dummyRevealed &&
+        view.dummyHand &&
+        view.dummySeat === nextSeat(currentTurn) &&
+        winners.length > 0
+      ) {
+        const dummyInSuit = view.dummyHand.filter((c) => c.suit === leadSuit);
+        if (
+          dummyInSuit.length === 1 &&
+          dummyInSuit[0]!.rank > currentWinnerPlay.card.rank &&
+          winners[winners.length - 1]!.rank > dummyInSuit[0]!.rank
+        ) {
+          dummySingletonHigherIn4th = true;
+        }
+      }
+
+      const partnerMaster =
+        partnerWinning &&
+        !dummySingletonHigherIn4th &&
+        (isAbsoluteMaster(currentWinnerPlay.card, tracker) ||
+          currentWinnerPlay.card.rank >= 12);
+
+      if (partnerMaster || winners.length === 0) {
+        const card = pickStandardAttitudeFollow(
+          legalCards,
+          leadPlay.card,
+          trumpSuit,
+          hasTrumps,
+          tracker,
+          defenseSignals!,
+        );
+        return finalize({
+          card,
+          ruleTag: partnerMaster
+            ? 'third_hand_attitude_signal'
+            : 'third_hand_cannot_beat',
+          detail: {
+            targetSuit: leadSuit,
+            partnerCard: partnerMaster ? currentWinnerPlay.card : undefined,
+          },
+        });
+      }
+
+      // Defender 3rd-hand finesse against Dummy's remaining honor (e.g., AJ over Dummy's Q)
+      const dummyFinesse = findThirdHandFinesseAgainstDummy(
+        view,
+        leadSuit,
+        winningStrength,
+        legalCards,
+      );
+
+      if (dummyFinesse) {
+        const dummyTop = view.dummyHand
+          ?.filter((c) => c.suit === leadSuit)
+          .sort((a, b) => b.rank - a.rank)[0];
+        return finalize({
+          card: lowestOfTouchingEquals(dummyFinesse, legalCards, tracker),
+          ruleTag: 'third_hand_finesse_against_dummy',
+          detail: {
+            targetSuit: leadSuit,
+            dummyHonorCard: dummyTop,
+          },
+        });
+      }
+
+      // Classic AQ finesse when K is still unseen (and 2nd hand isn't known void)
+      const hasAce = legalCards.some((c) => c.rank === 14);
+      const hasQueen = legalCards.some((c) => c.rank === 12);
+      const kingUnseen = tracker.unseenBySuit[leadSuit].includes(13);
+      const secondSeatVoid = tracker.voidSeats[currentTrick[1]!.seat].has(
+        leadSuit,
+      );
+      if (
+        hasAce &&
+        hasQueen &&
+        kingUnseen &&
+        !secondSeatVoid &&
+        currentWinnerPlay.card.rank < 12
+      ) {
+        return finalize({
+          card: legalCards.find((c) => c.rank === 12)!,
+          ruleTag: 'third_hand_finesse_aq',
+          detail: { targetSuit: leadSuit, missingHonorRank: 13 },
+        });
+      }
+
+      // Third hand high, playing lowest of touching equals (e.g., Q from KQ, J from QJ)
+      const topWinner = winners[winners.length - 1]!;
+      const chosen = lowestOfTouchingEquals(topWinner, winners, tracker);
+      const usedTouchingEqual = chosen.rank < topWinner.rank;
+      return finalize({
+        card: chosen,
+        ruleTag: usedTouchingEqual
+          ? 'third_hand_high_lowest_of_equals'
+          : 'third_hand_high',
+        detail: {
+          targetSuit: leadSuit,
+          touchingTopCard: usedTouchingEqual ? topWinner : undefined,
+        },
+      });
     } else {
-      // FOURTH HAND: duck if partner winning (Standard Count on opponent's lead when defending),
-      // or NT hold-up play for declarer side; else win as cheaply as possible
+      // FOURTH HAND: duck if partner winning, or NT hold-up play; else win cheaply
       if (partnerWinning || winners.length === 0) {
-        chosen = isDeclarerSide
+        const card = isDeclarerSide
           ? lowestByRank(legalCards)
           : pickStandardCountFollow(
               legalCards,
@@ -1724,7 +2228,18 @@ export function chooseHeuristicCard(
               tracker,
               defenseSignals!,
             );
-      } else if (
+        return finalize({
+          card,
+          ruleTag: partnerWinning
+            ? 'fourth_hand_duck_partner_winning'
+            : 'fourth_hand_cannot_beat',
+          detail: {
+            targetSuit: leadSuit,
+            partnerCard: partnerWinning ? currentWinnerPlay.card : undefined,
+          },
+        });
+      }
+      if (
         isDeclarerSide &&
         shouldHoldUpAceInNT(
           view,
@@ -1735,10 +2250,17 @@ export function chooseHeuristicCard(
           tracker,
         )
       ) {
-        chosen = lowestByRank(legalCards);
-      } else {
-        chosen = lowestOfTouchingEquals(winners[0]!, winners, tracker);
+        return finalize({
+          card: lowestByRank(legalCards),
+          ruleTag: 'fourth_hand_nt_holdup',
+          detail: { targetSuit: leadSuit, ledCard: leadPlay.card },
+        });
       }
+      return finalize({
+        card: lowestOfTouchingEquals(winners[0]!, winners, tracker),
+        ruleTag: 'fourth_hand_win_cheaply',
+        detail: { targetSuit: leadSuit },
+      });
     }
   } else {
     // VOID IN LEAD SUIT
@@ -1754,39 +2276,54 @@ export function chooseHeuristicCard(
         : [];
 
     if (isDeclarerSide) {
-      chosen = chooseDeclarerVoidPlay(
-        view,
-        legalCards,
-        leadPlay,
-        currentWinnerPlay,
-        winningTrumps,
-        partnerWinning,
-        trumpSuit,
-        tracker,
-      );
-    } else {
-      const partnerSafe =
-        partnerWinning &&
-        (position === 4 ||
-          isAbsoluteMaster(currentWinnerPlay.card, tracker) ||
-          currentWinnerPlay.card.suit === trumpSuit ||
-          currentWinnerPlay.card.rank >= 13);
-
-      if (!partnerSafe && winningTrumps.length > 0) {
-        // Ruff / overruff cheaply with lowest winning trump
-        chosen = winningTrumps[0]!;
-      } else {
-        chosen = pickStandardDefenderDiscard(
+      return finalize(
+        chooseDeclarerVoidPlayWithReason(
+          view,
           legalCards,
+          leadPlay,
+          currentWinnerPlay,
+          winningTrumps,
+          partnerWinning,
           trumpSuit,
           tracker,
-          defenseSignals!,
-        );
-      }
+        ),
+      );
     }
-  }
 
-  const validated =
-    legalCards.find((c) => cardEquals(c, chosen)) ?? legalCards[0]!;
-  return { suit: validated.suit, rank: validated.rank };
+    const partnerSafe =
+      partnerWinning &&
+      (position === 4 ||
+        isAbsoluteMaster(currentWinnerPlay.card, tracker) ||
+        currentWinnerPlay.card.suit === trumpSuit ||
+        currentWinnerPlay.card.rank >= 13);
+
+    if (!partnerSafe && winningTrumps.length > 0) {
+      const alreadyTrumped = currentWinnerPlay.card.suit === trumpSuit;
+      return finalize({
+        card: winningTrumps[0]!,
+        ruleTag: alreadyTrumped ? 'void_overruff' : 'void_ruff_cheaply',
+        detail: { targetSuit: leadSuit },
+      });
+    }
+
+    const discard = pickStandardDefenderDiscard(
+      legalCards,
+      trumpSuit,
+      tracker,
+      defenseSignals!,
+    );
+    return finalize({
+      card: discard,
+      ruleTag:
+        trumpSuit === null
+          ? 'void_nt_discard'
+          : partnerSafe
+            ? 'void_partner_winning_discard'
+            : 'void_defender_discard_signal',
+      detail: {
+        targetSuit: leadSuit,
+        partnerCard: partnerSafe ? currentWinnerPlay.card : undefined,
+      },
+    });
+  }
 }

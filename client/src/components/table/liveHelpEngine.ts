@@ -1,11 +1,8 @@
 import {
-  RANK_LABELS,
-  SEATS,
   SUITS,
+  analyzePlay,
   calculateHcp,
-  determineTrickWinner,
   getLevelConfig,
-  parseContractBid,
   partnerOf,
   partnershipOf,
   type Card,
@@ -75,10 +72,6 @@ const SUIT_TIE_PRIORITY: Record<Suit, number> = {
   C: 1,
 };
 
-function formatCardShort(card: Card): string {
-  return `${RANK_LABELS[card.rank]}${SUIT_SYMBOLS[card.suit]}`;
-}
-
 function formatStrainShort(strain: Strain): string {
   return strain === 'NT' ? 'NT' : SUIT_SYMBOLS[strain];
 }
@@ -102,20 +95,6 @@ function isBalancedShape(counts: Record<Suit, number>): boolean {
     if (counts[suit] === 2) doubletons += 1;
   }
   return doubletons <= 1;
-}
-
-function cardTrickStrength(
-  card: Card,
-  leadSuit: Suit,
-  trumpSuit: Suit | null,
-): number {
-  if (trumpSuit !== null && card.suit === trumpSuit) {
-    return 100 + card.rank;
-  }
-  if (card.suit === leadSuit) {
-    return card.rank;
-  }
-  return 0;
 }
 
 function describeSeat(
@@ -330,338 +309,19 @@ function findBestPartnershipFit(
   return { bestFitSuit, bestFitLen, longestSuit, longestLen };
 }
 
-function findPartnerBidSuit(view: SanitizedGameView, partnerSeat: Seat): Suit | null {
-  for (const entry of view.auction) {
-    if (entry.seat !== partnerSeat) continue;
-    const parsed = parseContractBid(entry.bid);
-    if (parsed?.strain && parsed.strain !== 'NT') {
-      return parsed.strain;
-    }
-  }
-  return null;
-}
-
-function findTouchingSequenceLead(hand: readonly Card[], excludeSuit: Suit | null): Card | null {
-  for (const suit of SUITS) {
-    if (suit === excludeSuit) continue;
-    const inSuit = hand
-      .filter((c) => c.suit === suit)
-      .sort((a, b) => b.rank - a.rank);
-    for (let i = 0; i < inSuit.length - 1; i++) {
-      const top = inSuit[i]!;
-      const next = inSuit[i + 1]!;
-      if (top.rank >= 11 && top.rank - next.rank === 1) {
-        return top;
-      }
-    }
-  }
-  return null;
-}
-
-function getPlayingAdvice(
-  view: SanitizedGameView,
-  seats: Record<Seat, SeatInfo>,
-): AdviceItem[] {
-  const items: AdviceItem[] = [];
-  const viewerSeat = view.viewerSeat ?? 'S';
-  const partnerSeat = partnerOf(viewerSeat);
-  const viewerSide = partnershipOf(viewerSeat);
-  const contract = view.contract;
-  const strain: Strain = contract?.strain ?? 'NT';
-  const trumpSuit: Suit | null = strain === 'NT' ? null : strain;
-  const isDeclarerSide = contract
-    ? partnershipOf(contract.declarer) === viewerSide
-    : false;
-  const config = getLevelConfig(view.level);
-
-  if (!view.canAct) {
-    const turnOwner =
-      view.currentTurn === view.dummySeat && contract
-        ? `${describeSeat(contract.declarer, viewerSeat, seats)} (playing Dummy)`
-        : describeSeat(view.currentTurn, viewerSeat, seats);
-
-    let watchTip =
-      'Track high honors (Aces & Kings) as they fall and count remaining cards in the Supersuit or your longest suit.';
-    if (config.liveSuitCounts) {
-      watchTip =
-        'Watch the large Level 1 live suit counters drop as cards are played — spotting a 0 warns you when an opponent is void and could ruff.';
-    } else if (config.factSheetMode === 'hide_after_trick_1' && !view.factSheetsFlipped) {
-      watchTip =
-        'Level 8 Memory Flip: memorize each seat’s Fact Sheet now — they flip face-down right after Trick 1 completes.';
-    }
-
-    items.push({
-      id: 'advice-waiting',
-      title: `Waiting for ${turnOwner}`,
-      body: watchTip,
-    });
-    return items;
-  }
-
-  const playingDummy =
-    view.currentTurn === view.dummySeat && view.dummyHand !== null;
-  const activeHand =
-    playingDummy && view.dummyHand ? view.dummyHand : view.yourHand;
-  const handOwnerLabel = playingDummy ? 'Dummy' : 'your hand';
-  const legal = view.legalCards.length > 0 ? view.legalCards : activeHand;
-
-  if (view.currentTrick.length > 0) {
-    const leadPlay = view.currentTrick[0]!;
-    const leadSuit = leadPlay.card.suit;
-    const winningSeat = determineTrickWinner(view.currentTrick, strain);
-    const winningPlay =
-      view.currentTrick.find((p) => p.seat === winningSeat) ?? leadPlay;
-    const winStrength = cardTrickStrength(winningPlay.card, leadSuit, trumpSuit);
-    const activeSide = partnershipOf(view.currentTurn);
-    const partnerIsWinning = partnershipOf(winningSeat) === activeSide;
-    const isLastToPlay = view.currentTrick.length === 3;
-    const mustFollow = activeHand.some((c) => c.suit === leadSuit);
-
-    const sortedLegalByRank = [...legal].sort((a, b) => a.rank - b.rank);
-    const lowestLegal = sortedLegalByRank[0];
-    const highestLegal = sortedLegalByRank[sortedLegalByRank.length - 1];
-
-    const beatingCards = legal
-      .filter((c) => cardTrickStrength(c, leadSuit, trumpSuit) > winStrength)
-      .sort(
-        (a, b) =>
-          cardTrickStrength(a, leadSuit, trumpSuit) -
-          cardTrickStrength(b, leadSuit, trumpSuit),
-      );
-
-    if (mustFollow) {
-      if (legal.length === 1 && lowestLegal) {
-        items.push({
-          id: 'advice-forced-follow',
-          title: `Forced follow: ${formatCardShort(lowestLegal)}`,
-          body: `You must follow ${SUIT_FULL_NAMES[leadSuit]} and ${formatCardShort(lowestLegal)} is the only ${SUIT_FULL_NAMES[leadSuit].slice(0, -1)} card in ${handOwnerLabel}.`,
-        });
-      } else if (partnerIsWinning && lowestLegal) {
-        const partnerLabel = describeSeat(winningSeat, viewerSeat, seats);
-        if (isLastToPlay) {
-          items.push({
-            id: 'advice-partner-winning-low',
-            title: `Partner is winning — play low (${formatCardShort(lowestLegal)})`,
-            body: `${partnerLabel} already holds the trick with ${formatCardShort(winningPlay.card)} and no opponent plays after you. Follow low with ${formatCardShort(lowestLegal)} from ${handOwnerLabel} to save higher cards.`,
-          });
-        } else if (winningPlay.card.rank >= 13) {
-          items.push({
-            id: 'advice-partner-high-honor',
-            title: `Save honors under ${formatCardShort(winningPlay.card)}`,
-            body: `${partnerLabel} led a strong ${formatCardShort(winningPlay.card)}. Play low (${formatCardShort(lowestLegal)}) from ${handOwnerLabel} so you don’t overtake your own side’s winner.`,
-          });
-        } else {
-          items.push({
-            id: 'advice-third-hand',
-            title: `Follow ${SUIT_FULL_NAMES[leadSuit]} — third-hand choice`,
-            body: `${partnerLabel} is currently winning with ${formatCardShort(winningPlay.card)}, with one opponent still to play. Play high (${highestLegal ? formatCardShort(highestLegal) : formatCardShort(lowestLegal)}) to win or force out a higher honor, or duck low (${formatCardShort(lowestLegal)}) if you prefer to keep control.`,
-          });
-        }
-      } else if (beatingCards.length > 0) {
-        const cheapestWinner = beatingCards[0]!;
-        const winnerLabel = describeSeat(winningSeat, viewerSeat, seats);
-        if (isLastToPlay) {
-          items.push({
-            id: 'advice-win-cheaply',
-            title: `Win cheaply with ${formatCardShort(cheapestWinner)}`,
-            body: `${winnerLabel} is winning with ${formatCardShort(winningPlay.card)} and you play last. Play ${formatCardShort(cheapestWinner)} from ${handOwnerLabel} — it takes the trick without wasting a higher honor.`,
-          });
-        } else {
-          items.push({
-            id: 'advice-can-win',
-            title: `Follow ${SUIT_FULL_NAMES[leadSuit]} — ${formatCardShort(cheapestWinner)} beats ${formatCardShort(winningPlay.card)}`,
-            body: `${winnerLabel} leads the trick with ${formatCardShort(winningPlay.card)}. You can overtake with ${formatCardShort(cheapestWinner)} from ${handOwnerLabel}${lowestLegal && lowestLegal !== cheapestWinner ? `, or play low (${formatCardShort(lowestLegal)}) to preserve honors for later` : ''}.`,
-          });
-        }
-      } else if (lowestLegal) {
-        const winnerLabel = describeSeat(winningSeat, viewerSeat, seats);
-        items.push({
-          id: 'advice-play-low',
-          title: `Can’t beat ${formatCardShort(winningPlay.card)} — play low (${formatCardShort(lowestLegal)})`,
-          body: `None of your ${SUIT_FULL_NAMES[leadSuit]} can beat ${winnerLabel}’s ${formatCardShort(winningPlay.card)}. Follow with your lowest card (${formatCardShort(lowestLegal)}) from ${handOwnerLabel} to protect higher cards.`,
-        });
-      }
-    } else {
-      // Void in led suit!
-      const nonTrumpDiscards = legal
-        .filter((c) => c.suit !== trumpSuit)
-        .sort((a, b) => a.rank - b.rank);
-      const bestDiscard = nonTrumpDiscards[0] ?? lowestLegal;
-
-      if (trumpSuit !== null) {
-        const beatingTrumps = beatingCards.filter((c) => c.suit === trumpSuit);
-        if (partnerIsWinning && bestDiscard) {
-          const partnerLabel = describeSeat(winningSeat, viewerSeat, seats);
-          items.push({
-            id: 'advice-void-partner-winning',
-            title: `Void in ${SUIT_FULL_NAMES[leadSuit]} — discard a loser (${formatCardShort(bestDiscard)})`,
-            body: `${partnerLabel} is already winning with ${formatCardShort(winningPlay.card)}. ${isLastToPlay ? 'Don’t waste a trump — ' : 'Unless you expect an opponent behind you to beat it, '}discard ${formatCardShort(bestDiscard)} from ${handOwnerLabel}.`,
-          });
-        } else if (beatingTrumps.length > 0) {
-          const cheapestRuff = beatingTrumps[0]!;
-          const alreadyTrumped = winningPlay.card.suit === trumpSuit;
-          const winnerLabel = describeSeat(winningSeat, viewerSeat, seats);
-          items.push({
-            id: alreadyTrumped ? 'advice-void-overruff' : 'advice-void-ruff',
-            title: alreadyTrumped
-              ? `Void in ${SUIT_FULL_NAMES[leadSuit]} — overruff with ${formatCardShort(cheapestRuff)}`
-              : `Void in ${SUIT_FULL_NAMES[leadSuit]} — ruff with ${formatCardShort(cheapestRuff)}!`,
-            body: alreadyTrumped
-              ? `${winnerLabel} trumped with ${formatCardShort(winningPlay.card)}. You can overruff with ${formatCardShort(cheapestRuff)} (${SUIT_FULL_NAMES[trumpSuit]} Supersuit)${bestDiscard ? ` or save your trump and discard ${formatCardShort(bestDiscard)}` : ''}.`
-              : `You have no ${SUIT_FULL_NAMES[leadSuit]} left. You can ruff with ${formatCardShort(cheapestRuff)} (the ${SUIT_FULL_NAMES[trumpSuit]} Supersuit) to beat ${formatCardShort(winningPlay.card)}${bestDiscard ? `, or discard a loser like ${formatCardShort(bestDiscard)}` : ''}.`,
-          });
-        } else if (bestDiscard) {
-          items.push({
-            id: 'advice-void-discard',
-            title: `Void in ${SUIT_FULL_NAMES[leadSuit]} — discard ${formatCardShort(bestDiscard)}`,
-            body: `You are void in ${SUIT_FULL_NAMES[leadSuit]} and cannot beat ${formatCardShort(winningPlay.card)}. Pitch a low non-winner like ${formatCardShort(bestDiscard)} from ${handOwnerLabel} to protect your high cards.`,
-          });
-        }
-      } else if (bestDiscard) {
-        items.push({
-          id: 'advice-void-nt-discard',
-          title: `Void in ${SUIT_FULL_NAMES[leadSuit]} — discard ${formatCardShort(bestDiscard)}`,
-          body: `In No Trump you cannot ruff. Discard a low card you don’t need (such as ${formatCardShort(bestDiscard)}) from ${handOwnerLabel} while keeping Aces, Kings, and long-suit winners.`,
-        });
-      }
-    }
-  } else {
-    // Leading a fresh trick
-    if (view.canClaimRemaining) {
-      items.push({
-        id: 'advice-claim',
-        title: 'You can claim all remaining tricks',
-        body: 'Your partnership is guaranteed to win every remaining trick regardless of defense. Use Claim Remaining to wrap up the hand right away.',
-      });
-    }
-
-    if (isDeclarerSide && trumpSuit !== null && view.dummyRevealed && view.dummyHand) {
-      const completed = view.completedTricks ?? [];
-      let playedTrumps = 0;
-      for (const trick of completed) {
-        for (const p of trick.plays) {
-          if (p.card.suit === trumpSuit) playedTrumps += 1;
-        }
-      }
-      const ourTrumps =
-        view.yourHand.filter((c) => c.suit === trumpSuit).length +
-        view.dummyHand.filter((c) => c.suit === trumpSuit).length;
-      const oppTrumpsOut = Math.max(0, 13 - playedTrumps - ourTrumps);
-      const activeTrumps = activeHand
-        .filter((c) => c.suit === trumpSuit)
-        .sort((a, b) => b.rank - a.rank);
-
-      if (oppTrumpsOut > 0 && activeTrumps.length > 0) {
-        const topTrump = activeTrumps[0]!;
-        items.push({
-          id: 'advice-draw-trumps',
-          title: `Consider drawing ${SUIT_FULL_NAMES[trumpSuit]} (${oppTrumpsOut} opponent ${oppTrumpsOut === 1 ? 'trump' : 'trumps'} out)`,
-          body: `Opponents still hold ${oppTrumpsOut} ${SUIT_FULL_NAMES[trumpSuit]} ${oppTrumpsOut === 1 ? 'card' : 'cards'}. Leading ${formatCardShort(topTrump)} from ${handOwnerLabel} helps pull their trumps so they can’t ruff your side-suit winners.`,
-        });
-      } else if (oppTrumpsOut === 0) {
-        items.push({
-          id: 'advice-trumps-drawn',
-          title: 'Opponents are out of trumps',
-          body: `All opponent ${SUIT_FULL_NAMES[trumpSuit]} are gone! It’s safe to cash your Aces, Kings, and established side-suit winners.`,
-        });
-      }
-    }
-
-    // Concrete lead suggestion from activeHand
-    const aces = activeHand.filter((c) => c.rank === 14);
-    const nonTrumpAce = aces.find((c) => c.suit !== trumpSuit);
-    const sequenceLead = findTouchingSequenceLead(activeHand, trumpSuit);
-    const partnerSuit = !isDeclarerSide
-      ? findPartnerBidSuit(view, partnerSeat)
-      : null;
-    const partnerSuitCards = partnerSuit
-      ? activeHand
-          .filter((c) => c.suit === partnerSuit)
-          .sort((a, b) => b.rank - a.rank)
-      : [];
-
-    if (!isDeclarerSide && partnerSuit && partnerSuitCards.length > 0) {
-      const leadPick = partnerSuitCards[0]!;
-      items.push({
-        id: 'advice-lead-partner-suit',
-        title: `Lead Partner’s suit (${SUIT_FULL_NAMES[partnerSuit]})`,
-        body: `Partner bid ${SUIT_FULL_NAMES[partnerSuit]} during the auction. Leading ${formatCardShort(leadPick)} helps set up Partner’s winners.`,
-      });
-    } else if (sequenceLead) {
-      items.push({
-        id: 'advice-lead-sequence',
-        title: `Lead top of a sequence (${formatCardShort(sequenceLead)})`,
-        body: `Leading ${formatCardShort(sequenceLead)} from touching honors in ${handOwnerLabel} is safe and builds tricks without giving away free finesses.`,
-      });
-    } else if (nonTrumpAce) {
-      items.push({
-        id: 'advice-lead-ace',
-        title: `Cash a top winner (${formatCardShort(nonTrumpAce)})`,
-        body: `You hold ${formatCardShort(nonTrumpAce)} in ${handOwnerLabel} — a guaranteed top card unless an opponent is void in ${SUIT_FULL_NAMES[nonTrumpAce.suit]} and can ruff.`,
-      });
-    } else {
-      const counts = countHandSuits(activeHand);
-      const longestSuit = [...SUITS]
-        .filter((s) => counts[s] > 0)
-        .sort((a, b) => {
-          const aNonTrump = a === trumpSuit ? 0 : 1;
-          const bNonTrump = b === trumpSuit ? 0 : 1;
-          if (bNonTrump !== aNonTrump) return bNonTrump - aNonTrump;
-          return counts[b] - counts[a];
-        })[0];
-      if (longestSuit) {
-        const suitCards = activeHand
-          .filter((c) => c.suit === longestSuit)
-          .sort((a, b) => b.rank - a.rank);
-        const suggestion = suitCards[suitCards.length - 1] ?? suitCards[0]!;
-        items.push({
-          id: 'advice-lead-long-suit',
-          title: `Work on your longest suit (${SUIT_FULL_NAMES[longestSuit]})`,
-          body: `You hold ${counts[longestSuit]} ${SUIT_FULL_NAMES[longestSuit]} in ${handOwnerLabel}. Leading ${formatCardShort(suggestion)} helps establish your long suit for extra tricks later.`,
-        });
-      }
-    }
-  }
-
-  // Level 1 live suit count void pointer (strictly fair-information from visible remainingSuits)
-  if (config.liveSuitCounts && view.factSheets) {
-    const oppVoids: string[] = [];
-    for (const seat of SEATS) {
-      if (partnershipOf(seat) === viewerSide) continue;
-      const sheet = view.factSheets[seat];
-      if (!sheet?.visible || !sheet.remainingSuits) continue;
-      for (const suit of SUITS) {
-        if (sheet.remainingSuits[suit] === 0 && suit !== trumpSuit) {
-          const viewerHasSuit =
-            view.yourHand.some((c) => c.suit === suit) ||
-            (view.dummyHand?.some((c) => c.suit === suit) ?? false);
-          if (viewerHasSuit) {
-            oppVoids.push(`${SEAT_FULL_NAMES[seat]} has 0 ${SUIT_FULL_NAMES[suit]}`);
-          }
-        }
-      }
-    }
-
-    if (oppVoids.length > 0) {
-      const preview = oppVoids.slice(0, 2).join('; ');
-      items.push({
-        id: 'advice-live-void-alert',
-        title: 'Opponent void spotted (Live Counts)',
-        body:
-          trumpSuit !== null
-            ? `${preview}. Be careful leading that suit while they still hold ${SUIT_FULL_NAMES[trumpSuit]} (Supersuit) to ruff!`
-            : `${preview}. They will have to discard if you lead that suit.`,
-      });
-    } else {
-      items.push({
-        id: 'advice-live-counts-tip',
-        title: 'Use Live Suit Counters',
-        body: 'Watch each opponent’s live suit counters drop as tricks are played — spotting a 0 warns you before they can ruff a winner.',
-      });
-    }
-  }
-
-  return items;
+/**
+ * Delegates trick-play advice directly to the V2 fair-information Play Analyzer
+ * (2nd hand low, 3rd hand high, finesses, defense signals, endgame minimax).
+ */
+function getPlayingAdvice(view: SanitizedGameView): AdviceItem[] {
+  const analysis = analyzePlay(view);
+  return [
+    {
+      id: `play-analyzer-${analysis.ruleTag ?? 'waiting'}`,
+      title: analysis.headline,
+      body: analysis.explanation,
+    },
+  ];
 }
 
 function getBiddingAdvice(
@@ -946,7 +606,7 @@ export function getSoloAdviceForView(
 ): AdviceItem[] {
   switch (view.phase) {
     case 'playing':
-      return getPlayingAdvice(view, seats);
+      return getPlayingAdvice(view);
     case 'bidding':
       return getBiddingAdvice(view, seats);
     case 'choose_strain':

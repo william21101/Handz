@@ -19,6 +19,7 @@ import { scoreHand } from '../engine/scoring.js';
 import type { CardTracker } from './cardTracker.js';
 
 export const ENDGAME_MAX_TRICKS = 6;
+export const ENDGAME_COACH_MAX_TRICKS = 7;
 
 const SEAT_TO_IDX: Record<Seat, number> = { N: 0, E: 1, S: 2, W: 3 };
 const SUIT_TO_IDX: Record<Suit, number> = { S: 0, H: 1, D: 2, C: 3 };
@@ -72,7 +73,7 @@ function clearTT(): void {
 }
 
 // Pre-allocated recursion scratch buffers (zero heap allocation inside search!)
-const MAX_PLY = 28;
+const MAX_PLY = 32;
 const MOVE_STRIDE = 16;
 const MOVE_BUF = new Uint8Array(MAX_PLY * MOVE_STRIDE);
 const SCORE_BUF = new Int16Array(MAX_PLY * MOVE_STRIDE);
@@ -3078,4 +3079,303 @@ export function chooseEndgameCard(
   }
 
   return candidates[bestIdx] ?? null;
+}
+
+export interface EndgameCandidateEvaluation {
+  card: Card;
+  equivalentCards: Card[];
+  /** Expected remaining tricks won by the acting partnership */
+  expectedRemainingTricks: number;
+  /** Expected total tricks (completed + remaining) for the acting partnership */
+  expectedTotalTricks: number;
+  /** Expected contract score delta from the acting partnership's perspective */
+  expectedScore: number;
+  /** Fraction (0..1) of solved worlds where the acting side meets its goal (makes contract for declarer, sets for defense) */
+  goalSuccessRate: number;
+  worldsSolved: number;
+}
+
+export interface EndgameAnalysisResult {
+  bestCard: Card;
+  candidates: EndgameCandidateEvaluation[];
+  worldsSolved: number;
+  remainingTricks: number;
+  exactSingleWorld: boolean;
+}
+
+export interface EndgameCoachOptions {
+  maxTricks?: number;
+  maxWorlds?: number;
+  totalNodes?: number;
+  softTimeMs?: number;
+  hardTimeMs?: number;
+}
+
+function getCoachBudget(
+  remainingTricks: number,
+  options?: EndgameCoachOptions,
+): {
+  maxWorlds: number;
+  totalNodes: number;
+  softTimeMs: number;
+  hardTimeMs: number;
+} {
+  const defaults =
+    remainingTricks <= 4
+      ? { maxWorlds: 28, totalNodes: 90_000, softTimeMs: 70, hardTimeMs: 120 }
+      : remainingTricks <= 6
+        ? {
+            maxWorlds: 24,
+            totalNodes: 110_000,
+            softTimeMs: 110,
+            hardTimeMs: 180,
+          }
+        : {
+            maxWorlds: 16,
+            totalNodes: 140_000,
+            softTimeMs: 140,
+            hardTimeMs: 220,
+          };
+
+  return {
+    maxWorlds: options?.maxWorlds ?? defaults.maxWorlds,
+    totalNodes: options?.totalNodes ?? defaults.totalNodes,
+    softTimeMs: options?.softTimeMs ?? defaults.softTimeMs,
+    hardTimeMs: options?.hardTimeMs ?? defaults.hardTimeMs,
+  };
+}
+
+function areRankEquivalentInLegal(
+  a: Card,
+  b: Card,
+  legalCards: readonly Card[],
+  activeBySuit: Record<Suit, readonly Rank[]>,
+): boolean {
+  if (cardEquals(a, b)) return true;
+  if (a.suit !== b.suit) return false;
+  const lo = Math.min(a.rank, b.rank);
+  const hi = Math.max(a.rank, b.rank);
+  const separated = activeBySuit[a.suit].some(
+    (r) =>
+      r > lo &&
+      r < hi &&
+      !legalCards.some((lc) => lc.suit === a.suit && lc.rank === r),
+  );
+  return !separated;
+}
+
+/**
+ * On-demand coach evaluator returning per-candidate expected tricks, expected
+ * contract score, and contract make/set probability across constrained fair-info
+ * worlds during late mid-games & endgames (default: Tricks 7–13, `<= 7` tricks left).
+ */
+export function evaluateEndgameCandidates(
+  view: SanitizedGameView,
+  tracker: CardTracker,
+  heuristicTieBreaker: Card,
+  options?: EndgameCoachOptions,
+): EndgameAnalysisResult | null {
+  if (!view.contract || !view.dummyRevealed) return null;
+
+  const maxTricks = options?.maxTricks ?? ENDGAME_COACH_MAX_TRICKS;
+  const remainingTricks = 13 - view.completedTricksCount;
+  if (remainingTricks > maxTricks || remainingTricks <= 0) {
+    return null;
+  }
+  if (view.legalCards.length <= 1) return null;
+
+  const activeBySuit: Record<Suit, Rank[]> = {
+    S: [...tracker.unplayedBySuit.S],
+    H: [...tracker.unplayedBySuit.H],
+    D: [...tracker.unplayedBySuit.D],
+    C: [...tracker.unplayedBySuit.C],
+  };
+  for (let i = 0; i < view.currentTrick.length; i++) {
+    const play = view.currentTrick[i]!;
+    activeBySuit[play.card.suit].push(play.card.rank);
+  }
+
+  const candidates = pruneEquivalentCards(view.legalCards, activeBySuit);
+  if (candidates.length <= 1) return null;
+
+  const budget = getCoachBudget(remainingTricks, options);
+  const worlds = sampleWeightedBitboardWorlds(view, tracker, budget.maxWorlds);
+  if (worlds.length === 0) return null;
+
+  const startTime = nowMs();
+  const softDeadline = startTime + budget.softTimeMs;
+  const hardDeadline = startTime + budget.hardTimeMs;
+
+  const strain = view.contract.strain;
+  const maxSide = partnershipOf(view.currentTurn);
+  const declarerSide = partnershipOf(view.contract.declarer);
+  const isDeclarerSide = maxSide === declarerSide;
+  const currentTurnIdx = SEAT_TO_IDX[view.currentTurn];
+  const ourCurrentTricks = maxSide === 'NS' ? view.nsTricks : view.ewTricks;
+  const targetTricks = 6 + view.contract.level;
+  const goalTricksNeeded = isDeclarerSide ? targetTricks : 14 - targetTricks;
+
+  searchTrump = strain === 'NT' ? -1 : SUIT_TO_IDX[strain];
+  searchMaxSide = maxSide === 'NS' ? 0 : 1;
+
+  const scoreByTricks = new Int32Array(remainingTricks + 1);
+  for (let t = 0; t <= remainingTricks; t++) {
+    const finalNs =
+      maxSide === 'NS'
+        ? view.nsTricks + t
+        : view.nsTricks + (remainingTricks - t);
+    const finalEw =
+      maxSide === 'EW'
+        ? view.ewTricks + t
+        : view.ewTricks + (remainingTricks - t);
+    const handScore = scoreHand(view.contract, finalNs, finalEw, {
+      level: view.level,
+      vulnerability: view.vulnerability,
+    });
+    scoreByTricks[t] =
+      maxSide === 'NS'
+        ? handScore.nsDelta - handScore.ewDelta
+        : handScore.ewDelta - handScore.nsDelta;
+  }
+
+  const numCandidates = candidates.length;
+  const candSuits = new Int8Array(numCandidates);
+  const candBits = new Int8Array(numCandidates);
+  for (let i = 0; i < numCandidates; i++) {
+    const c = candidates[i]!;
+    candSuits[i] = SUIT_TO_IDX[c.suit];
+    candBits[i] = c.rank - 2;
+  }
+
+  const weightedScore = new Float64Array(numCandidates);
+  const weightedTricks = new Float64Array(numCandidates);
+  const weightedSuccess = new Float64Array(numCandidates);
+  const worldTricks = new Int8Array(numCandidates);
+  let totalWeight = 0;
+
+  let remainingTotalNodes =
+    worlds.length === 1
+      ? Math.max(budget.totalNodes, 120_000)
+      : budget.totalNodes;
+  let solvedWorldsCount = 0;
+
+  for (let w = 0; w < worlds.length; w++) {
+    if (w > 0 && (remainingTotalNodes <= 0 || nowMs() >= softDeadline)) {
+      break;
+    }
+
+    const world = worlds[w]!;
+    clearTT();
+
+    const worldsLeft = worlds.length - w;
+    const perWorldNodes =
+      worlds.length === 1
+        ? remainingTotalNodes
+        : Math.min(
+            18_000,
+            Math.max(
+              4_000,
+              Math.floor(remainingTotalNodes / Math.min(worldsLeft, 4)),
+            ),
+          );
+    const perCandNodes = Math.max(
+      2_000,
+      Math.floor(perWorldNodes / numCandidates),
+    );
+
+    let prevHint = -1;
+    let worldTimedOut = false;
+
+    for (let i = 0; i < numCandidates; i++) {
+      let candDeadline: number;
+      if (w === 0) {
+        candDeadline = Infinity;
+      } else {
+        if (nowMs() >= hardDeadline) {
+          worldTimedOut = true;
+          break;
+        }
+        candDeadline = hardDeadline;
+      }
+
+      const res = evaluateRootCandidateInWorld(
+        world.hands,
+        currentTurnIdx,
+        candSuits[i]!,
+        candBits[i]!,
+        view.currentTrick,
+        remainingTricks,
+        prevHint,
+        perCandNodes,
+        candDeadline,
+      );
+
+      remainingTotalNodes -= res.nodesUsed;
+      if (w > 0 && res.aborted && nowMs() >= hardDeadline) {
+        worldTimedOut = true;
+        break;
+      }
+
+      worldTricks[i] = res.tricks;
+      prevHint = res.tricks;
+    }
+
+    if (worldTimedOut && solvedWorldsCount > 0) {
+      break;
+    }
+
+    const weight = world.weight;
+    totalWeight += weight;
+    for (let i = 0; i < numCandidates; i++) {
+      const t = worldTricks[i]!;
+      weightedScore[i]! += weight * scoreByTricks[t]!;
+      weightedTricks[i]! += weight * t;
+      if (ourCurrentTricks + t >= goalTricksNeeded) {
+        weightedSuccess[i]! += weight;
+      }
+    }
+    solvedWorldsCount++;
+  }
+
+  if (solvedWorldsCount === 0 || totalWeight <= 0) return null;
+
+  const evals: EndgameCandidateEvaluation[] = candidates.map((cand, idx) => {
+    const eqCards = view.legalCards.filter((lc) =>
+      areRankEquivalentInLegal(cand, lc, view.legalCards, activeBySuit),
+    );
+    // Prefer heuristicTieBreaker as the representative card if it belongs to this equivalence class
+    const repCard =
+      eqCards.find((lc) => cardEquals(lc, heuristicTieBreaker)) ?? cand;
+    const expectedRemainingTricks = weightedTricks[idx]! / totalWeight;
+    return {
+      card: { suit: repCard.suit, rank: repCard.rank },
+      equivalentCards: eqCards.map((c) => ({ suit: c.suit, rank: c.rank })),
+      expectedRemainingTricks,
+      expectedTotalTricks: ourCurrentTricks + expectedRemainingTricks,
+      expectedScore: weightedScore[idx]! / totalWeight,
+      goalSuccessRate: weightedSuccess[idx]! / totalWeight,
+      worldsSolved: solvedWorldsCount,
+    };
+  });
+
+  const EPS = 1e-6;
+  evals.sort((a, b) => {
+    if (Math.abs(b.expectedScore - a.expectedScore) > EPS) {
+      return b.expectedScore - a.expectedScore;
+    }
+    if (Math.abs(b.expectedRemainingTricks - a.expectedRemainingTricks) > EPS) {
+      return b.expectedRemainingTricks - a.expectedRemainingTricks;
+    }
+    const aIsHeuristic = cardEquals(a.card, heuristicTieBreaker) ? 1 : 0;
+    const bIsHeuristic = cardEquals(b.card, heuristicTieBreaker) ? 1 : 0;
+    return bIsHeuristic - aIsHeuristic;
+  });
+
+  return {
+    bestCard: evals[0]!.card,
+    candidates: evals,
+    worldsSolved: solvedWorldsCount,
+    remainingTricks,
+    exactSingleWorld: worlds.length === 1 && solvedWorldsCount === 1,
+  };
 }
