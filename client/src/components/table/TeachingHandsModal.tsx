@@ -579,7 +579,13 @@ export function TeachingHandsModal({
             </div>
 
             {/* Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 hz-scroll">
+            <div
+              className={`min-h-0 flex-1 overflow-y-auto px-4 pt-4 sm:px-5 sm:pt-5 hz-scroll ${
+                activeTab === 'lessons'
+                  ? 'pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+                  : 'pb-4 sm:pb-5'
+              }`}
+            >
               {activeTab === 'lessons' ? (
                 <div className="space-y-4">
                   {/* Level Filter Pills */}
@@ -1178,7 +1184,7 @@ export function TeachingHandsModal({
 
             {/* Sticky Import Action Footer */}
             {activeTab === 'import' && (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--hz-border)] bg-[var(--hz-surface)] px-4 py-3 sm:px-5">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--hz-border)] bg-[var(--hz-surface)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
                 <button
                   type="button"
                   data-testid="import-copy-json-btn"

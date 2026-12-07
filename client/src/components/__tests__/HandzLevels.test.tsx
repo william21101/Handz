@@ -1783,13 +1783,37 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     // East has 0 remaining Hearts -> void marker rendered
     expect(document.querySelector('[data-suit-void="H"]')).toBeTruthy();
 
-    // Press H in Solo mode -> opens HelpOverlay with both Advice (Light Green) & Rules (Dark Green)
+    // Press H in Solo mode -> opens HelpOverlay on Advice without redundant internal tab bar
     fireEvent.keyDown(window, { key: 'h' });
     expect(screen.getByTestId('help-overlay')).toBeTruthy();
-    expect(screen.getByTestId('help-advice-tab')).toBeTruthy();
-    expect(screen.getByTestId('help-rules-tab')).toBeTruthy();
+    expect(screen.getByTestId('help-advice-panel')).toBeTruthy();
+    expect(screen.queryByTestId('help-rules-panel')).toBeNull();
+    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
+    expect(screen.getByTestId('toggle-coach-btn').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('toggle-rules-btn').getAttribute('aria-expanded')).toBe('false');
 
-    // Switch to Level 2 (static starting counts) + Multiplayer (showChat=true) -> horizontal pills & NO Advice tab
+    // Switch between Rules & Advice via TopBarHud buttons
+    fireEvent.click(screen.getByTestId('toggle-rules-btn'));
+    expect(screen.getByTestId('help-rules-panel')).toBeTruthy();
+    expect(screen.queryByTestId('help-advice-panel')).toBeNull();
+    expect(screen.getByTestId('toggle-rules-btn').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('toggle-coach-btn').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(screen.getByTestId('toggle-coach-btn'));
+    expect(screen.getByTestId('help-advice-panel')).toBeTruthy();
+    expect(screen.queryByTestId('help-rules-panel')).toBeNull();
+    expect(screen.getByTestId('toggle-coach-btn').getAttribute('aria-expanded')).toBe('true');
+
+    // Mobile backdrop dismisses the sheet; reopen via top-bar Coach button before switching to Multiplayer
+    const backdrop = screen.getByTestId('help-overlay-backdrop');
+    expect(backdrop.className).toContain('sm:hidden');
+    fireEvent.click(backdrop);
+    expect(screen.queryByTestId('help-overlay')).toBeNull();
+    fireEvent.click(screen.getByTestId('toggle-coach-btn'));
+    expect(screen.getByTestId('help-advice-panel')).toBeTruthy();
+
+    // Switch to Level 2 (static starting counts) + Multiplayer (showChat=true) -> horizontal pills & strictly Rules-only
     rerender(
       <GameTable
         view={{
@@ -1816,8 +1840,13 @@ describe('GameTable keyboard shortcuts, action pills, and session history', () =
     expect(
       lvl2Sheets.every((el) => el.getAttribute('data-live-counts') === 'false'),
     ).toBe(true);
+    expect(screen.queryByTestId('toggle-coach-btn')).toBeNull();
+    expect(screen.getByTestId('toggle-rules-btn').getAttribute('aria-expanded')).toBe('true');
     expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
+    expect(screen.queryByTestId('help-advice-panel')).toBeNull();
     expect(document.querySelector('[data-help-kind="advice"]')).toBeNull();
+    expect(screen.getByTestId('help-rules-panel')).toBeTruthy();
     expect(document.querySelector('[data-help-kind="rule"]')).toBeTruthy();
   });
 });

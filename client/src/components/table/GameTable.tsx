@@ -771,7 +771,7 @@ export function GameTable({
       </div>
 
       {/* Main Responsive Tabletop Stage (locked to viewport height — no page scroll) */}
-      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col justify-between gap-1 px-3 pb-2 pt-0.5 sm:gap-1.5 sm:px-6 sm:pb-3">
+      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col justify-between gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-0.5 sm:gap-1.5 sm:px-6 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {/* Top / Partner / Dummy Zone */}
         <DummyPanel
           seat={seatMap.top}

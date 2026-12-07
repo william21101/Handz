@@ -139,7 +139,7 @@ export function HandHistoryDrawer({
               )}
 
               {/* Prior Hands List */}
-              <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3 hz-scroll">
+              <div className="flex-1 space-y-2 overflow-y-auto px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] hz-scroll">
                 {orderedEntries.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center py-8 text-center text-xs text-[var(--hz-text-muted)]">
                     <p>No completed hands recorded yet.</p>

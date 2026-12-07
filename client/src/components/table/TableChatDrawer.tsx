@@ -158,7 +158,7 @@ export function TableChatDrawer({
             </div>
 
             {/* Safe Quick Phrases */}
-            <div className="border-t border-[var(--hz-border)] bg-[var(--hz-surface)]/80 px-4 py-3">
+            <div className="border-t border-[var(--hz-border)] bg-[var(--hz-surface)]/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--hz-text-muted)]">
                 Quick Phrases
               </p>

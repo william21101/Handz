@@ -74,6 +74,24 @@ function normalizeHandzLevel(
   return fallback;
 }
 
+export function detectCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(window.matchMedia('(pointer: coarse)')?.matches);
+  } catch {
+    return false;
+  }
+}
+
+export function getInitialUiPreferences(): TableUiPreferences {
+  return {
+    ...DEFAULT_UI_PREFERENCES,
+    tapToConfirm: detectCoarsePointer(),
+  };
+}
+
 export function applyThemeToDocument(theme: UiTheme): void {
   if (typeof document === 'undefined') return;
   if (document.documentElement) {
@@ -111,7 +129,7 @@ export const useAppStore = create<AppStoreState>()(
       nickname: 'Player',
       nicknameCustomized: false,
       lastLevel: 1,
-      prefs: { ...DEFAULT_UI_PREFERENCES },
+      prefs: getInitialUiPreferences(),
       soloStats: { ...INITIAL_SOLO_STATS },
       sessionTokens: loadSessionTokens(),
 
@@ -137,7 +155,7 @@ export const useAppStore = create<AppStoreState>()(
       updatePrefs: (patch) => {
         set((state) => {
           const nextPrefs: TableUiPreferences = {
-            ...DEFAULT_UI_PREFERENCES,
+            ...getInitialUiPreferences(),
             ...state.prefs,
             ...patch,
           };
@@ -209,7 +227,7 @@ export const useAppStore = create<AppStoreState>()(
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<AppStoreState>;
         const mergedPrefs: TableUiPreferences = {
-          ...DEFAULT_UI_PREFERENCES,
+          ...getInitialUiPreferences(),
           ...(persisted.prefs ?? {}),
         };
         const mergedStats: SoloStats = {

@@ -113,9 +113,9 @@ function makeView(overrides: Partial<SanitizedGameView> = {}): SanitizedGameView
 }
 
 describe('HelpOverlay & liveHelpEngine', () => {
-  it('renders Dark Green Rules including Order of Cards rank strip, Following Suit, Supersuit, and level rules', () => {
+  it('renders Dark Green Rules including Order of Cards rank strip, Following Suit, Supersuit, and level rules without redundant internal tab bar', () => {
     const view = makeView({ level: 1, phase: 'playing' });
-    render(
+    const { rerender } = render(
       <HelpOverlay
         open
         view={view}
@@ -126,10 +126,25 @@ describe('HelpOverlay & liveHelpEngine', () => {
       />,
     );
 
-    // Default tab in Solo is Advice; switch to Rules tab
-    const rulesTab = screen.getByTestId('help-rules-tab');
-    fireEvent.click(rulesTab);
-    expect(rulesTab.getAttribute('aria-selected')).toBe('true');
+    // Internal segmented tab bar is removed (panel switching is driven via TopBarHud / activeTab prop)
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
+
+    // Default panel in Solo is Advice; switch to Rules via activeTab prop
+    expect(screen.getByTestId('help-advice-panel')).toBeTruthy();
+    rerender(
+      <HelpOverlay
+        open
+        view={view}
+        seats={SEATS}
+        fourColorDeck={false}
+        allowAdvice
+        activeTab="rules"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('help-advice-panel')).toBeNull();
 
     const ruleCards = screen.getAllByTestId('help-rule-card');
     expect(ruleCards.length).toBeGreaterThanOrEqual(5);
@@ -201,7 +216,9 @@ describe('HelpOverlay & liveHelpEngine', () => {
       />,
     );
 
-    expect(screen.getByTestId('help-advice-tab').getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-panel')).toBeNull();
     const adviceCards = screen.getAllByTestId('help-advice-card');
     expect(adviceCards.length).toBeGreaterThanOrEqual(2);
     for (const el of adviceCards) {
@@ -413,7 +430,7 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(scoredText).toContain('Replay from Trick');
   });
 
-  it('STRICTLY hides Advice tab and Advice cards when allowAdvice={false} (Multiplayer), even with teachingContext adviceNotes', () => {
+  it('STRICTLY hides Advice panel and Advice cards when allowAdvice={false} (Multiplayer), even when activeTab="advice" and teachingContext adviceNotes are passed', () => {
     const teachingContext: TeachingHelpContext = {
       title: 'Ruffing Losers',
       concept: 'Trump Control',
@@ -428,12 +445,14 @@ describe('HelpOverlay & liveHelpEngine', () => {
         seats={SEATS}
         fourColorDeck={false}
         allowAdvice={false}
+        activeTab="advice"
         teachingContext={teachingContext}
         onClose={() => {}}
       />,
     );
 
     expect(screen.queryByTestId('help-advice-tab')).toBeNull();
+    expect(screen.queryByTestId('help-rules-tab')).toBeNull();
     expect(screen.queryByTestId('help-advice-card')).toBeNull();
     expect(screen.queryByTestId('help-advice-panel')).toBeNull();
     expect(document.querySelectorAll('[data-help-kind="advice"]')).toHaveLength(0);
@@ -455,19 +474,20 @@ describe('HelpOverlay & liveHelpEngine', () => {
       adviceNotes: ['Play your Queen of Spades to beat East’s 8 of Spades cleanly.'],
     };
 
-    render(
+    const { rerender } = render(
       <HelpOverlay
         open
         view={makeView()}
         seats={SEATS}
         fourColorDeck
         allowAdvice
+        activeTab="advice"
         teachingContext={teachingContext}
         onClose={() => {}}
       />,
     );
 
-    // Advice tab active by default -> custom Light Green teaching advice note at top
+    // Advice panel active -> custom Light Green teaching advice note at top
     const firstAdvice = screen.getAllByTestId('help-advice-card')[0]!;
     expect(firstAdvice.getAttribute('data-help-kind')).toBe('advice');
     expect(firstAdvice.getAttribute('data-teaching-note')).toBe('true');
@@ -475,8 +495,19 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(firstAdvice.textContent).toContain('Coach Dick');
     expect(firstAdvice.textContent).toContain('Queen of Spades');
 
-    // Switch to Rules tab -> custom Dark Green teaching rule note at top
-    fireEvent.click(screen.getByTestId('help-rules-tab'));
+    // Switch to Rules via activeTab prop -> custom Dark Green teaching rule note at top
+    rerender(
+      <HelpOverlay
+        open
+        view={makeView()}
+        seats={SEATS}
+        fourColorDeck
+        allowAdvice
+        activeTab="rules"
+        teachingContext={teachingContext}
+        onClose={() => {}}
+      />,
+    );
     const firstRule = screen.getAllByTestId('help-rule-card')[0]!;
     expect(firstRule.getAttribute('data-help-kind')).toBe('rule');
     expect(firstRule.getAttribute('data-teaching-note')).toBe('true');
@@ -484,7 +515,7 @@ describe('HelpOverlay & liveHelpEngine', () => {
     expect(firstRule.textContent).toContain('higher trump to overruff');
   });
 
-  it('closes cleanly on Close button and Escape, and renders nothing when closed', () => {
+  it('closes cleanly on Close button, Escape, and mobile-only backdrop tap, with safe-area positioning and nothing rendered when closed', () => {
     const onClose = vi.fn();
     const { rerender } = render(
       <HelpOverlay
@@ -497,13 +528,28 @@ describe('HelpOverlay & liveHelpEngine', () => {
       />,
     );
 
-    expect(screen.getByTestId('help-overlay')).toBeTruthy();
+    const overlay = screen.getByTestId('help-overlay');
+    expect(overlay).toBeTruthy();
+    expect(overlay.className).toContain('bottom-[max(0.75rem,env(safe-area-inset-bottom))]');
+    expect(overlay.className).toContain('sm:bottom-auto');
+    expect(overlay.className).toContain('sm:top-[4.25rem]');
+    expect(overlay.className).toContain('sm:right-4');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+    // Mobile-only backdrop sits below TopBarHud (z-30) and hides completely on desktop (sm:hidden)
+    const backdrop = screen.getByTestId('help-overlay-backdrop');
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true');
+    expect(backdrop.className).toContain('sm:hidden');
+    expect(backdrop.className).toContain('z-[29]');
+    expect(backdrop.className).toContain('bg-[var(--hz-overlay)]');
+
+    fireEvent.click(backdrop);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(3);
 
     rerender(
       <HelpOverlay
@@ -516,6 +562,7 @@ describe('HelpOverlay & liveHelpEngine', () => {
       />,
     );
     expect(screen.queryByTestId('help-overlay')).toBeNull();
+    expect(screen.queryByTestId('help-overlay-backdrop')).toBeNull();
   });
 
   it('integrates direct AI Coach / Advice and Rules TopBarHud buttons (with no Help button), ShortcutsModal, and TutorialCoach', () => {
@@ -789,7 +836,7 @@ describe('HelpOverlay & liveHelpEngine', () => {
       expect(screen.queryByTestId('coach-recommendation-card')).toBeNull();
       expect(screen.getByTestId('coach-analyze-btn')).toBeTruthy();
 
-      // 3. Multiplayer (allowAdvice={false}): BiddingCoachPanel MUST NEVER render
+      // 3. Multiplayer (allowAdvice={false}): BiddingCoachPanel MUST NEVER render even if activeTab="advice" is passed
       rerender(
         <HelpOverlay
           open
@@ -797,11 +844,15 @@ describe('HelpOverlay & liveHelpEngine', () => {
           seats={SEATS}
           fourColorDeck={false}
           allowAdvice={false}
+          activeTab="advice"
           onClose={() => {}}
         />,
       );
       expect(screen.queryByTestId('bidding-coach-panel')).toBeNull();
       expect(screen.queryByTestId('coach-analyze-btn')).toBeNull();
+      expect(screen.queryByTestId('help-advice-panel')).toBeNull();
+      expect(document.querySelectorAll('[data-help-kind="advice"]')).toHaveLength(0);
+      expect(screen.getByTestId('help-rules-panel')).toBeTruthy();
     } finally {
       fetchSpy.mockRestore();
     }

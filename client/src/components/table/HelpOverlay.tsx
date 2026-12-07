@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Lightbulb, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import { BookOpen, Lightbulb, X } from 'lucide-react';
 import {
   getLevelConfig,
   type SanitizedGameView,
@@ -100,34 +100,10 @@ export function HelpOverlay({
   seats,
   fourColorDeck,
   allowAdvice,
-  activeTab: controlledTab,
-  onTabChange,
+  activeTab,
   teachingContext = null,
   onClose,
 }: HelpOverlayProps) {
-  const [internalTab, setInternalTab] = useState<HelpTab>(
-    controlledTab ?? (allowAdvice ? 'advice' : 'rules'),
-  );
-
-  // Sync internal tab when opened or controlled tab changes; always force Rules when advice is disallowed.
-  useEffect(() => {
-    if (!allowAdvice) {
-      setInternalTab('rules');
-      return;
-    }
-    if (controlledTab) {
-      setInternalTab(controlledTab);
-    } else if (open) {
-      setInternalTab('advice');
-    }
-  }, [open, allowAdvice, controlledTab]);
-
-  const setActiveTab = (next: HelpTab) => {
-    const safeNext: HelpTab = allowAdvice ? next : 'rules';
-    setInternalTab(safeNext);
-    onTabChange?.(safeNext);
-  };
-
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -140,8 +116,9 @@ export function HelpOverlay({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
+  // Strictly enforce Rules when advice is disallowed (Multiplayer), even if activeTab="advice" is passed.
   const effectiveTab: HelpTab = allowAdvice
-    ? (controlledTab ?? internalTab)
+    ? (activeTab ?? 'advice')
     : 'rules';
 
   const ruleItems = useMemo(() => getRulesForView(view), [view]);
@@ -179,241 +156,210 @@ export function HelpOverlay({
         : 'Solo Advice';
 
   return (
-    <aside
-      role="region"
-      aria-label={headerTitle}
-      data-testid="help-overlay"
-      className="hz-toast-enter fixed inset-x-3 bottom-3 z-40 flex max-h-[min(70dvh,calc(100dvh-5.5rem))] flex-col overflow-hidden rounded-xl border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface-elevated)] shadow-[var(--hz-sheet-shadow)] sm:inset-x-auto sm:bottom-auto sm:top-[4.25rem] sm:right-4 sm:w-[340px] sm:max-h-[calc(100dvh-14.5rem)]"
-    >
-      {/* Header */}
-      <div className="shrink-0 border-b border-[var(--hz-border)] bg-[var(--hz-surface)] px-3.5 py-2.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              {effectiveTab === 'rules' ? (
-                <div className="flex items-center gap-1.5">
-                  <RuleBadge />
-                  <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
-                    Rules
-                  </h2>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <AdviceBadge label={showBiddingCoach ? 'AI COACH' : 'ADVICE'} />
-                  <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
-                    {showBiddingCoach ? 'Bidding Coach' : 'Advice'}
-                  </h2>
-                </div>
-              )}
+    <>
+      {/* Mobile-only tap-outside dismiss backdrop (below TopBarHud z-30 so top-bar pills stay 1-tap clickable) */}
+      <div
+        data-testid="help-overlay-backdrop"
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 z-[29] bg-[var(--hz-overlay)] sm:hidden"
+      />
 
-              {view.contract && (
-                <span className="inline-flex items-center gap-0.5 rounded-full border border-[var(--hz-border)] bg-[var(--hz-bg)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--hz-text)]">
-                  {view.contract.level}
-                  <SuitIcon
-                    suit={view.contract.strain}
-                    fourColorDeck={fourColorDeck}
-                    surface="ui"
-                    size={12}
-                  />
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-[11px] text-[var(--hz-text-secondary)]">
-              {contextLabel}
-            </p>
+      <aside
+        role="region"
+        aria-label={headerTitle}
+        data-testid="help-overlay"
+        className="hz-toast-enter fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex max-h-[min(70dvh,calc(100dvh-5.5rem))] flex-col overflow-hidden rounded-xl border-[1.5px] border-[var(--hz-border-strong)] bg-[var(--hz-surface-elevated)] shadow-[var(--hz-sheet-shadow)] sm:inset-x-auto sm:bottom-auto sm:top-[4.25rem] sm:right-4 sm:w-[340px] sm:max-h-[calc(100dvh-14.5rem)]"
+      >
+        {/* Header */}
+        <div className="shrink-0 border-b border-[var(--hz-border)] bg-[var(--hz-surface)] px-3.5 pt-2 pb-2.5 sm:py-2.5">
+          {/* Subtle mobile bottom-sheet drag handle */}
+          <div
+            aria-hidden="true"
+            className="mb-1.5 flex justify-center sm:hidden"
+          >
+            <span className="h-1 w-9 rounded-full bg-[var(--hz-border-strong)]/25" />
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close help"
-            data-testid="help-close-btn"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--hz-text-muted)] transition-colors hover:bg-[var(--hz-surface-hover)] hover:text-[var(--hz-text)] hz-focus-ring"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                {effectiveTab === 'rules' ? (
+                  <div className="flex items-center gap-1.5">
+                    <RuleBadge />
+                    <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
+                      Rules
+                    </h2>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <AdviceBadge label={showBiddingCoach ? 'AI COACH' : 'ADVICE'} />
+                    <h2 className="font-editorial text-base font-bold leading-tight text-[var(--hz-text)]">
+                      {showBiddingCoach ? 'Bidding Coach' : 'Advice'}
+                    </h2>
+                  </div>
+                )}
+
+                {view.contract && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-[var(--hz-border)] bg-[var(--hz-bg)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--hz-text)]">
+                    {view.contract.level}
+                    <SuitIcon
+                      suit={view.contract.strain}
+                      fourColorDeck={fourColorDeck}
+                      surface="ui"
+                      size={12}
+                    />
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--hz-text-secondary)]">
+                {contextLabel}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close help"
+              data-testid="help-close-btn"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--hz-text-muted)] transition-colors hover:bg-[var(--hz-surface-hover)] hover:text-[var(--hz-text)] hz-focus-ring"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Solo-only segmented AI Coach/Advice (Light Green) vs Rules (Dark Green) switcher */}
-        {allowAdvice && (
-          <div className="mt-2.5">
-            <div
-              role="tablist"
-              aria-label="Coach and rules sections"
-              className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--hz-surface-subtle)] p-1"
+        {/* Scrollable Body */}
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-3 hz-scroll">
+          {/* Solo Advice Panel — STRICTLY gated on allowAdvice */}
+          {allowAdvice && effectiveTab === 'advice' && (
+            <section
+              aria-label={showBiddingCoach ? 'AI Bidding Coach' : 'Solo Advice'}
+              data-testid="help-advice-panel"
+              className="space-y-2.5"
             >
-              <button
-                type="button"
-                role="tab"
-                data-testid="help-advice-tab"
-                aria-selected={effectiveTab === 'advice'}
-                onClick={() => setActiveTab('advice')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors hz-focus-ring ${
-                  effectiveTab === 'advice'
-                    ? 'border border-[var(--hz-advice-border)] bg-[var(--hz-advice-badge-bg)] text-[var(--hz-advice-badge-text)] shadow-xs'
-                    : 'border border-transparent text-[var(--hz-text-secondary)] hover:text-[var(--hz-text)]'
-                }`}
-              >
-                {showBiddingCoach ? (
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                ) : (
-                  <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>{showBiddingCoach ? 'AI Coach' : 'Advice'}</span>
-              </button>
+              {teachingContext && teachingAdviceNotes.length > 0 && (
+                <div className="space-y-2">
+                  {teachingAdviceNotes.map((note, idx) => (
+                    <article
+                      key={`teaching-advice-${idx}`}
+                      data-testid="help-advice-card"
+                      data-help-kind="advice"
+                      data-teaching-note="true"
+                      className="rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] p-2.5 text-[var(--hz-advice-text)]"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <AdviceBadge label="LESSON ADVICE" />
+                        <h3 className="text-xs font-bold leading-snug">
+                          {teachingContext.title}
+                        </h3>
+                      </div>
+                      {idx === 0 &&
+                        (teachingContext.concept || teachingContext.contributor) && (
+                          <p className="mt-1 text-[10px] font-semibold opacity-80">
+                            {[
+                              teachingContext.concept,
+                              teachingContext.contributor
+                                ? `by ${teachingContext.contributor}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      <p className="mt-1.5 text-xs leading-relaxed">{note}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
 
-              <button
-                type="button"
-                role="tab"
-                data-testid="help-rules-tab"
-                aria-selected={effectiveTab === 'rules'}
-                onClick={() => setActiveTab('rules')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors hz-focus-ring ${
-                  effectiveTab === 'rules'
-                    ? 'border border-[var(--hz-rule-border)] bg-[var(--hz-rule-badge-bg)] text-[var(--hz-rule-badge-text)] shadow-xs'
-                    : 'border border-transparent text-[var(--hz-text-secondary)] hover:text-[var(--hz-text)]'
-                }`}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Rules</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3 hz-scroll">
-        {/* Solo Advice Panel — STRICTLY gated on allowAdvice */}
-        {allowAdvice && effectiveTab === 'advice' && (
-          <div
-            role="tabpanel"
-            aria-label="Solo Advice"
-            data-testid="help-advice-panel"
-            className="space-y-2.5"
-          >
-            {teachingContext && teachingAdviceNotes.length > 0 && (
-              <div className="space-y-2">
-                {teachingAdviceNotes.map((note, idx) => (
+              {showBiddingCoach ? (
+                <BiddingCoachPanel view={view} fourColorDeck={fourColorDeck} />
+              ) : (
+                adviceItems.map((item) => (
                   <article
-                    key={`teaching-advice-${idx}`}
+                    key={item.id}
                     data-testid="help-advice-card"
                     data-help-kind="advice"
-                    data-teaching-note="true"
                     className="rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] p-2.5 text-[var(--hz-advice-text)]"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <AdviceBadge label="LESSON ADVICE" />
+                      <AdviceBadge />
                       <h3 className="text-xs font-bold leading-snug">
-                        {teachingContext.title}
+                        {item.title}
                       </h3>
                     </div>
-                    {idx === 0 &&
-                      (teachingContext.concept || teachingContext.contributor) && (
-                        <p className="mt-1 text-[10px] font-semibold opacity-80">
-                          {[
-                            teachingContext.concept,
-                            teachingContext.contributor
-                              ? `by ${teachingContext.contributor}`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
-                    <p className="mt-1.5 text-xs leading-relaxed">{note}</p>
+                    <p className="mt-1.5 text-xs leading-relaxed">{item.body}</p>
                   </article>
-                ))}
-              </div>
-            )}
+                ))
+              )}
+            </section>
+          )}
 
-            {showBiddingCoach ? (
-              <BiddingCoachPanel view={view} fourColorDeck={fourColorDeck} />
-            ) : (
-              adviceItems.map((item) => (
+          {/* Rules Panel — Always available (Dark Green) */}
+          {effectiveTab === 'rules' && (
+            <section
+              aria-label="Rules"
+              data-testid="help-rules-panel"
+              className="space-y-2.5"
+            >
+              {teachingContext && teachingRuleNotes.length > 0 && (
+                <div className="space-y-2">
+                  {teachingRuleNotes.map((note, idx) => (
+                    <article
+                      key={`teaching-rule-${idx}`}
+                      data-testid="help-rule-card"
+                      data-help-kind="rule"
+                      data-teaching-note="true"
+                      className="rounded-lg border-[1.5px] border-[var(--hz-rule-border)] bg-[var(--hz-rule-bg)] p-2.5 text-[var(--hz-rule-text)]"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <RuleBadge label="LESSON RULE" />
+                        <h3 className="text-xs font-bold leading-snug">
+                          {teachingContext.title}
+                        </h3>
+                      </div>
+                      {idx === 0 &&
+                        (teachingContext.concept || teachingContext.contributor) && (
+                          <p className="mt-1 text-[10px] font-semibold opacity-80">
+                            {[
+                              teachingContext.concept,
+                              teachingContext.contributor
+                                ? `by ${teachingContext.contributor}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      <p className="mt-1.5 text-xs leading-relaxed">{note}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              {ruleItems.map((rule) => (
                 <article
-                  key={item.id}
-                  data-testid="help-advice-card"
-                  data-help-kind="advice"
-                  className="rounded-lg border-[1.5px] border-[var(--hz-advice-border)] bg-[var(--hz-advice-bg)] p-2.5 text-[var(--hz-advice-text)]"
+                  key={rule.id}
+                  data-testid="help-rule-card"
+                  data-help-kind="rule"
+                  data-rule-id={rule.id}
+                  className="rounded-lg border-[1.5px] border-[var(--hz-rule-border)] bg-[var(--hz-rule-bg)] p-2.5 text-[var(--hz-rule-text)]"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <AdviceBadge />
+                    <RuleBadge />
                     <h3 className="text-xs font-bold leading-snug">
-                      {item.title}
+                      {rule.title}
                     </h3>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed">{item.body}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed">{rule.summary}</p>
+                  {rule.visualRankStrip && <CardRankStrip />}
                 </article>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* Rules Panel — Always available (Dark Green) */}
-        {effectiveTab === 'rules' && (
-          <div
-            role="tabpanel"
-            aria-label="Rules"
-            data-testid="help-rules-panel"
-            className="space-y-2.5"
-          >
-            {teachingContext && teachingRuleNotes.length > 0 && (
-              <div className="space-y-2">
-                {teachingRuleNotes.map((note, idx) => (
-                  <article
-                    key={`teaching-rule-${idx}`}
-                    data-testid="help-rule-card"
-                    data-help-kind="rule"
-                    data-teaching-note="true"
-                    className="rounded-lg border-[1.5px] border-[var(--hz-rule-border)] bg-[var(--hz-rule-bg)] p-2.5 text-[var(--hz-rule-text)]"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <RuleBadge label="LESSON RULE" />
-                      <h3 className="text-xs font-bold leading-snug">
-                        {teachingContext.title}
-                      </h3>
-                    </div>
-                    {idx === 0 &&
-                      (teachingContext.concept || teachingContext.contributor) && (
-                        <p className="mt-1 text-[10px] font-semibold opacity-80">
-                          {[
-                            teachingContext.concept,
-                            teachingContext.contributor
-                              ? `by ${teachingContext.contributor}`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
-                    <p className="mt-1.5 text-xs leading-relaxed">{note}</p>
-                  </article>
-                ))}
-              </div>
-            )}
-
-            {ruleItems.map((rule) => (
-              <article
-                key={rule.id}
-                data-testid="help-rule-card"
-                data-help-kind="rule"
-                data-rule-id={rule.id}
-                className="rounded-lg border-[1.5px] border-[var(--hz-rule-border)] bg-[var(--hz-rule-bg)] p-2.5 text-[var(--hz-rule-text)]"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <RuleBadge />
-                  <h3 className="text-xs font-bold leading-snug">
-                    {rule.title}
-                  </h3>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed">{rule.summary}</p>
-                {rule.visualRankStrip && <CardRankStrip />}
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </aside>
+              ))}
+            </section>
+          )}
+        </div>
+      </aside>
+    </>
   );
 }
